@@ -340,8 +340,8 @@ def main():
     ap.add_argument("entry", nargs="?", help="entry address, e.g. https://start.example.ch")
     ap.add_argument("--password", action="store_true", help="sign in with user and password instead of a code")
     ap.add_argument("--fetch", action="store_true", help="only fetch and open the file of the saved device")
-    ap.add_argument("--watch", type=int, nargs="?", const=30, metavar="S",
-                    help="fetch every S seconds (default 30) and report changes; Ctrl+C ends")
+    ap.add_argument("--watch", action="store_true", help="fetch the file again and again and report changes; Ctrl+C ends")
+    ap.add_argument("--every", type=int, default=30, metavar="S", help="seconds between fetches with --watch (default 30)")
     ap.add_argument("--state", default="pn-test-device", help="folder for key and state (default ./pn-test-device)")
     ap.add_argument("--wait", type=int, default=300, help="seconds to wait for the file (default 300)")
     args = ap.parse_args()
@@ -350,7 +350,7 @@ def main():
     if args.fetch or args.watch:
         state = load_state(args.state)
         if args.watch:
-            return watch(state, args.state, args.entry, max(5, args.watch))
+            return watch(state, args.state, args.entry, max(5, args.every))
         target = ""
         if args.entry:
             _, target = step_entry(args.entry)
