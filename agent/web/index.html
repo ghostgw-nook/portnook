@@ -664,6 +664,9 @@ h3 { font-size: 14px; margin: 16px 0 4px; }
       <div><label for="pk-refresh">{{pping.erneuern}}</label><input type="text" id="pk-refresh" inputmode="numeric" placeholder="0"></div>
     </div>
     <p class="hint">{{pping.erneuern_hint}}</p>
+    <h3>{{pping.home}}</h3>
+    <p class="hint">{{pping.home_hint}}</p>
+    <div id="pk-home"></div>
     <h3>{{pping.ablage}}</h3>
     <div class="cols">
       <div><label for="pk-storage">{{pping.ablage_art}}</label><select id="pk-storage">
@@ -1651,9 +1654,11 @@ async function refreshPushPing() {
     $("pk-on").checked = s.enabled; $("pk-port").value = s.port || ""; $("pk-media").value = s.media_url || "";
     $("pk-refresh").value = s.refresh_hours || 0;
     $("pk-storage").value = s.storage || "webdav"; ppStorage();
+    S.ppHome = s.home || [];
     $("pk-up").value = up.upload_url || ""; $("pk-php-url").value = up.php_url || ""; $("pk-user").value = up.upload_user || ""; $("pk-base").value = s.drop_base || "";
   }
   $("pk-pass-state").textContent = up.upload_pass_set ? tx("js.gespeichert") : "";
+  ppHome(p.entries || []);
   const where = s.storage === "cloudflare" ? (up.cf_base || (up.cf_ready ? tx("pping.noch_nichts") : tx("pping.kein_cf_token")))
     : s.storage === "php" ? (up.php_url || tx("js.kein_ziel_eingerichtet"))
     : s.storage === "script" ? (up.script_ready ? (up.script_base || tx("pping.noch_nichts")) : tx("pping.kein_script"))
@@ -1677,6 +1682,17 @@ async function refreshPushPing() {
     esc(d.blocked ? tx("pping.entsperren") : tx("pping.sperren")) + '</button> <button type="button" data-pk-del="' + esc(d.id) + '">' +
     esc(tx("js.loschen")) + "</button></td></tr>").join("") : '<tr><td colspan="6" class="muted">' + esc(tx("pping.keine_gerate")) + "</td></tr>";
 }
+// 0.40.0 (owner): entries whose start page shows the neutral sign-in page; a checked box survives a refresh
+function ppHome(entries) {
+  const box = $("pk-home"), keep = box.dataset.filled ? [...box.querySelectorAll("input:checked")].map((x) => x.value) : S.ppHome || [];
+  const hosts = entries.map((e) => e.host).concat(keep.filter((h) => !entries.some((e) => e.host === h)));
+  box.dataset.filled = "1";
+  box.innerHTML = hosts.length ? hosts.map((h) => {
+    const e = entries.find((x) => x.host === h) || { ok: true };
+    return '<label class="inline"><input type="checkbox" value="' + esc(h) + '"' + (keep.includes(h) ? " checked" : "") + "> " + esc(h) +
+      (e.ok ? "" : ' <span class="muted small">' + esc(tx("pping.home_cf")) + "</span>") + "</label>";
+  }).join("<br>") : '<p class="muted small">' + esc(tx("pping.home_keine")) + "</p>";
+}
 function ppStorage() {
   const v = $("pk-storage").value;
   $("pk-dav").classList.toggle("hidden", v !== "webdav"); $("pk-cf-hint").classList.toggle("hidden", v !== "cloudflare");
@@ -1687,7 +1703,8 @@ $("pk-storage").addEventListener("change", ppStorage);
 $("pk-save").addEventListener("click", (ev) => busy(ev.target, async () => {
   const b = { enabled: $("pk-on").checked, storage: $("pk-storage").value, port: $("pk-port").value.trim() || 8099, media_url: $("pk-media").value.trim(),
               refresh_hours: $("pk-refresh").value.trim() || 0, php_url: $("pk-php-url").value.trim(),
-              drop_base: $("pk-base").value.trim(), upload_url: $("pk-up").value.trim(), upload_user: $("pk-user").value.trim() };
+              drop_base: $("pk-base").value.trim(), upload_url: $("pk-up").value.trim(), upload_user: $("pk-user").value.trim(),
+              home: [...$("pk-home").querySelectorAll("input:checked")].map((x) => x.value) };
   if ($("pk-pass").value) b.upload_pass = $("pk-pass").value;
   try { await api("POST", "/api/pushping", b); $("pk-pass").value = ""; msg("pk-msg", "ok", tx("js.gespeichert_3")); }
   catch (e) { msg("pk-msg", "err", esc(e.message)); }

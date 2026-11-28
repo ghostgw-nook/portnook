@@ -8,6 +8,7 @@ keeps per device: its X25519 public key, its push token, a random drop path and 
 * Settings (``pushping`` section of the store): ``enabled``, ``port`` (device API), ``media_url`` (LAN address
   of the media server), ``drop_base`` (public base URL of the zero-trust host), ``refresh_hours`` (rewrite the
   drops this often even without a change, 0 = only on a change; default 0, owner 2026-11-27).
+  ``home``: entry hosts whose start page ``/`` leads to the neutral sign-in page ``/_pn/`` (owner 2026-11-28).
 * Tokens of the media server are never stored or logged; only the user id they belong to.
 """
 
@@ -29,6 +30,7 @@ PLATFORMS = ("android", "ios", "tvos", "other")
 DEFAULT_PORT = 8099
 REFRESH_MAX_HOURS = 168
 STORAGES = ("webdav", "cloudflare", "script", "php")
+MAX_HOME = 20
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[0-9a-f]{16}")
 _TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{8,512}")
@@ -82,7 +84,8 @@ class Devices:
         return {"enabled": st.get("enabled") is True, "port": int(st.get("port") or DEFAULT_PORT),
                 "media_url": st.get("media_url") or "", "drop_base": st.get("drop_base") or "",
                 "refresh_hours": int(st.get("refresh_hours") or 0),
-                "storage": st.get("storage") if st.get("storage") in STORAGES else "webdav"}
+                "storage": st.get("storage") if st.get("storage") in STORAGES else "webdav",
+                "home": [h for h in st.get("home") or [] if isinstance(h, str)]}
 
     def set_settings(self, body):
         values = {"enabled": body.get("enabled") is True}
@@ -105,6 +108,17 @@ class Devices:
         if php and not re.fullmatch(r"https://[A-Za-z0-9.\-:\[\]]+(/[A-Za-z0-9._~/%-]*)?\.php", php):
             raise ValidationError("Adresse der PHP-Seite ungültig (https://…/pn.php).")
         values["php_url"] = php
+        # 0.40.0 (owner): entry hosts whose start page leads to the neutral sign-in page (see Redirect.home)
+        home = body.get("home") or []
+        if not isinstance(home, list) or len(home) > MAX_HOME:
+            raise ValidationError("Höchstens %d Eingänge mit neutraler Startseite." % MAX_HOME)
+        values["home"] = []
+        for h in home:
+            h = str(h or "").strip().lower().rstrip(".")
+            if not re.fullmatch(r"(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}", h):
+                raise ValidationError("Eingang ungültig: %s" % h[:80])
+            if h not in values["home"]:
+                values["home"].append(h)
         if storage == "php" and not self.store.section("pushping").get("php_key"):
             values["php_key"] = pushstore.new_php_key()
         for key in ("media_url", "drop_base"):

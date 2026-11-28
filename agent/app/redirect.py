@@ -96,9 +96,10 @@ def addr_groups(n):
     return groups
 
 
-def htaccess(rules, status):
+def htaccess(rules, status, home=()):
     """``.htaccess`` for all rules: /.well-known/ stays local (certificate of the entry host) and so does /_pnd/
-    (push ping files, 0.40.0), no caching.
+    (push ping files, 0.40.0), no caching. 0.40.0: an entry in ``home`` sends its start page ``/`` to the neutral
+    sign-in page ``/_pn/`` of the target; every other path goes on unchanged.
     A rule with several target URLs (round robin, 0.28.0) gets one block per target with a condition on the
     client address; the last target takes the rest."""
     out = ["# managed by portnook, do not edit", "RewriteEngine On"]
@@ -107,31 +108,38 @@ def htaccess(rules, status):
         groups = addr_groups(len(urls))
         for i, u in enumerate(urls):
             # host condition last: %1 refers to the last matched condition
+            conds = []
+            if i < len(urls) - 1:
+                conds.append("RewriteCond %%{REMOTE_ADDR} [%s]$ [NC]" % groups[i])
+            conds.append("RewriteCond %%{HTTP_HOST} %s [NC]" % _host_re(entry))
+            to = u.replace("*", "%1", 1)
+            if entry in home:  # conditions hold for the next rule only
+                out += conds + ["RewriteRule ^$ %s/_pn/ [R=%d,L]" % (to, int(status))]
             out.append(r"RewriteCond %{REQUEST_URI} !^/\.well-known/")
             out.append(r"RewriteCond %{REQUEST_URI} !^/_pnd/")  # 0.40.0: push ping files stay local
-            if i < len(urls) - 1:
-                out.append("RewriteCond %%{REMOTE_ADDR} [%s]$ [NC]" % groups[i])
-            out += ["RewriteCond %%{HTTP_HOST} %s [NC]" % _host_re(entry),
-                    "RewriteRule ^(.*)$ %s/$1 [R=%d,L]" % (u.replace("*", "%1", 1), int(status))]
+            out += conds + ["RewriteRule ^(.*)$ %s/$1 [R=%d,L]" % (to, int(status))]
     out += ["", "<IfModule mod_headers.c>",
             '  Header always set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"',
             '  Header always set Pragma "no-cache"', '  Header always set Expires "0"', "</IfModule>", ""]
     return "\n".join(out)
 
 
-def php(rules, status):
-    """``index.php`` for all rules (web spaces without .htaccess)."""
+def php(rules, status, home=()):
+    """``index.php`` for all rules (web spaces without .htaccess); ``home`` as in :func:`htaccess`."""
     # 0.28.0: every rule has a list of targets; with several, crc32 of the client address picks one (round robin,
     # the same client always gets the same tunnel)
-    rows = ",\n".join("  ['/%s/i', [%s]]" % (_host_re(e).replace("/", r"\/"),
-                                             ", ".join("'%s'" % x.replace("*", "$1", 1) for x in _urls(u))) for e, u in rules)
+    rows = ",\n".join("  ['/%s/i', [%s]%s]" % (_host_re(e).replace("/", r"\/"),
+                                               ", ".join("'%s'" % x.replace("*", "$1", 1) for x in _urls(u)),
+                                               ", true" if e in home else "") for e, u in rules)
     return ("<?php\n// managed by portnook, do not edit\n"
             "header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');\n"
             "header('Pragma: no-cache');\nheader('Expires: 0');\n"
             "$host = strtolower($_SERVER['HTTP_HOST'] ?? '');\n$rules = [\n%s\n];\n"
             "foreach ($rules as $r) {\n  if (preg_match($r[0], $host)) {\n"
             "    $t = $r[1][count($r[1]) > 1 ? sprintf('%%u', crc32($_SERVER['REMOTE_ADDR'] ?? '')) %% count($r[1]) : 0];\n"
-            "    header('Location: ' . preg_replace($r[0], $t, explode(':', $host)[0]) . $_SERVER['REQUEST_URI'], true, %d);\n"
+            "    $uri = $_SERVER['REQUEST_URI'] ?? '/';\n"
+            "    if (!empty($r[2]) && parse_url($uri, PHP_URL_PATH) === '/') $uri = '/_pn/';\n"
+            "    header('Location: ' . preg_replace($r[0], $t, explode(':', $host)[0]) . $uri, true, %d);\n"
             "    exit;\n  }\n}\nhttp_response_code(404);\n" % (rows, int(status)))
 
 
@@ -277,11 +285,12 @@ def _js_re(entry):
     return "^" + re.escape(entry).replace(r"\-", "-") + "$"
 
 
-def worker_js(rules, status):
+def worker_js(rules, status, home=()):
     """Worker module for all rules. Like ``index.php``: several targets are shared by a hash of the client
     address (``CF-Connecting-IP``), so one client always gets the same tunnel; ``*`` in a target is the label
-    caught by ``*.host``. Path and query string are kept; other hosts pass through unchanged."""
-    table = json.dumps([[_js_re(e), _urls(u)] for e, u in rules], indent=1)
+    caught by ``*.host``. Path and query string are kept (``home`` as in :func:`htaccess`); other hosts pass
+    through unchanged."""
+    table = json.dumps([[_js_re(e), _urls(u)] + ([1] if e in home else []) for e, u in rules], indent=1)
     return ("// managed by portnook, do not edit\n"
             "const RULES = %s;\n"
             "const STATUS = %d;\n"
@@ -294,13 +303,13 @@ def worker_js(rules, status):
             "  async fetch(request) {\n"
             "    const url = new URL(request.url);\n"
             "    const host = url.hostname.toLowerCase();\n"
-            "    for (const [re, targets] of RULES) {\n"
+            "    for (const [re, targets, home] of RULES) {\n"
             "      const m = new RegExp(re).exec(host);\n"
             "      if (!m) continue;\n"
             "      let t = targets[targets.length > 1 ? pick(targets.length, request.headers.get('CF-Connecting-IP') || '') : 0];\n"
             "      if (m[1] !== undefined) t = t.replace('*', m[1]);\n"
             "      return new Response(null, {status: STATUS, headers: {\n"
-            "        'Location': t + url.pathname + url.search,\n"
+            "        'Location': t + (home && url.pathname === '/' ? '/_pn/' : url.pathname + url.search),\n"
             "        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0'}});\n"
             "    }\n"
             "    return fetch(request);\n"
@@ -334,7 +343,7 @@ def worker_name(pid=""):
     return WORKER_NAME + ("-" + pid if pid else "")
 
 
-def cloudflare_worker_apply(token, zone, rules, status, device=None, request=httpc.request, name=WORKER_NAME):
+def cloudflare_worker_apply(token, zone, rules, status, device=None, request=httpc.request, name=WORKER_NAME, home=()):
     """Upload the Worker and point one route per entry host (``host/*``) at it. Redirect rules of portnook are
     removed, as Cloudflare runs them before any Worker; routes of other Workers are left alone."""
     base = cf_base()
@@ -343,7 +352,7 @@ def cloudflare_worker_apply(token, zone, rules, status, device=None, request=htt
     account = (info.get("account") or {}).get("id")
     if not account:
         raise RedirectError("Cloudflare: Konto der Zone unbekannt.")
-    _put_worker(request, base, token, account, name, rules, status, device)
+    _put_worker(request, base, token, account, name, rules, status, device, home)
     wanted = [e + "/*" for e, _ in rules]
     routes = _cf(request, "GET", "%s/zones/%s/workers/routes" % (base, zone), token, device) or []
     have = {r.get("pattern"): r for r in routes}
@@ -370,8 +379,8 @@ def is_workers_dev(host):
     return host.endswith(".workers.dev")
 
 
-def _put_worker(request, base, token, account, name, rules, status, device):
-    body, ctype = _multipart(worker_js(rules, status))
+def _put_worker(request, base, token, account, name, rules, status, device, home=()):
+    body, ctype = _multipart(worker_js(rules, status, home))
     try:
         resp = request("PUT", "%s/accounts/%s/workers/scripts/%s" % (base, account, name), body=body,
                        device=device, timeout=30, headers={"Authorization": "Bearer " + token,
@@ -383,7 +392,7 @@ def _put_worker(request, base, token, account, name, rules, status, device):
         raise RedirectError("Cloudflare Worker HTTP %d (Token braucht Workers Scripts: Edit)" % resp.status)
 
 
-def workers_dev_apply(token, zone, host, rules, status, device=None, request=httpc.request):
+def workers_dev_apply(token, zone, host, rules, status, device=None, request=httpc.request, home=()):
     """0.36.0 (owner): an entry on Cloudflare's free ``<worker>.<account>.workers.dev`` address, no own domain and
     no route needed. The Worker is named after the first label and switched on at workers.dev; the account's
     workers.dev name must be the second label (set once in Cloudflare under Workers & Pages)."""
@@ -404,7 +413,7 @@ def workers_dev_apply(token, zone, host, rules, status, device=None, request=htt
     if have != sub:
         raise RedirectError("workers.dev: Die Konto-Subdomain ist %s, nicht %s (Cloudflare → Workers & Pages)."
                             % (have or "noch nicht eingerichtet", sub))
-    _put_worker(request, base, token, account, name, rules, status, device)
+    _put_worker(request, base, token, account, name, rules, status, device, home)
     _cf(request, "POST", "%s/accounts/%s/workers/scripts/%s/subdomain" % (base, account, name), token, device,
         body={"enabled": True, "previews_enabled": False})
     return "%s: Worker aktualisiert" % host
@@ -675,6 +684,32 @@ class Redirect:
             out.append(rule)
         return out
 
+    def home(self):
+        """0.40.0 (owner, push ping): entry hosts whose start page ``/`` leads to the neutral sign-in page
+        ``/_pn/``, so a browser on the entry address sees no media server; apps ask other paths and go on."""
+        pp = getattr(self.agent, "pushping", None)
+        s = pp.settings() if pp is not None else {}
+        return list(s.get("home") or []) if s.get("enabled") else []
+
+    def home_entries(self):
+        """Entry hosts for the push ping setting: ``[{"host", "ok"}]``. A Cloudflare redirect rule (failover, own
+        zone) keeps the path as it is, so it can't send only the start page elsewhere (``ok`` false)."""
+        cfg = self.cfg()
+        kinds = {"": cfg.get("provider") or ""}
+        kinds.update({x["id"]: x["kind"] for x in cfg.get("providers") or []})
+        rr = cfg.get("mode") == "roundrobin"
+        rows = ([(cfg.get("entry_host"), "")] if cfg.get("provider") else []) + \
+            [(r["entry"], r.get("via", "")) for r in cfg.get("rules") or []]
+        out = []
+        for host, via in rows:
+            if host and all(x["host"] != host for x in out):
+                out.append({"host": host, "ok": not (kinds.get(via) == "cloudflare" and not rr and not is_workers_dev(host))})
+        return out
+
+    def _home_key(self):
+        h = self.home()
+        return "|home:" + ",".join(h) if h else ""  # unchanged key without it, so nothing runs again on update
+
     def mappings(self, cfg, tgt, via=None):
         """``[(entry host, target URL)]``: the main entry first, then the rules (``*`` = same subdomain).
         ``via``: only the hosts of that provider (``""`` = the main one)."""
@@ -886,7 +921,8 @@ class Redirect:
                "PF_ENTRY_HOST": cfg.get("entry_host", "") if rules is None else (rules[0][0] if rules else "")})
         rules = self.mappings_multi(cfg, tgt, via="") if rules is None else rules
         env.update({"PF_RULES": "\n".join("%s %s" % (e, " | ".join(u)) for e, u in rules),
-                    "PF_HTACCESS": htaccess(rules, cfg.get("status", 302)), "PF_PHP": php(rules, cfg.get("status", 302))})
+                    "PF_HTACCESS": htaccess(rules, cfg.get("status", 302), self.home()),
+                    "PF_PHP": php(rules, cfg.get("status", 302), self.home())})
         return self._exec(path, env)
 
     def _exec(self, path, env):
@@ -937,7 +973,7 @@ class Redirect:
                 raise RedirectError("Cloudflare: Zone fehlt (ohne Zone gehen nur workers.dev-Adressen).")
             if rr:
                 parts.append(cloudflare_worker_apply(cf["token"], cf["zone"], zone_rules, status, device=dev,
-                                                     name=wname, **kw))
+                                                     name=wname, home=self.home(), **kw))
                 worker = True
             else:
                 if was_worker:  # back from round robin: the Worker routes go, the rules come back
@@ -945,7 +981,8 @@ class Redirect:
                 parts += ["%s: %s" % (e, cloudflare_apply(cf["token"], cf["zone"], e, u[0], status, device=dev, **kw))
                           for e, u in zone_rules]
         for e, u in dev_rules:
-            parts.append(workers_dev_apply(cf["token"], cf.get("zone", ""), e, [(e, u)], status, device=dev, **kw))
+            parts.append(workers_dev_apply(cf["token"], cf.get("zone", ""), e, [(e, u)], status, device=dev,
+                                           home=self.home(), **kw))
         return "; ".join(parts) or "keine Eingänge", worker
 
     def _apply_extra(self, x, cfg, tgt, force, now):
@@ -956,7 +993,7 @@ class Redirect:
         rules = self.mappings_multi(cfg, tgt, via=pid) if multi else self.mappings(cfg, tgt, via=pid)
         if not rules and not (cfg.get("xstate") or {}).get(pid, {}).get("cf_worker"):
             return {"id": pid, "ok": True, "skipped": "keine Eingänge"}
-        key = json.dumps(rules)
+        key = json.dumps(rules) + self._home_key()
         st = dict((cfg.get("xstate") or {}).get(pid) or {})
         tries = self.rt.setdefault("xtry", {})
         fresh = pid not in self.rt.setdefault("xset", set())
@@ -1002,7 +1039,7 @@ class Redirect:
         provider = cfg.get("provider")
         worker = provider == "cloudflare" and cfg.get("mode") == "roundrobin"
         multi = provider == "script" or worker
-        rules = json.dumps(self.mappings_multi(cfg, tgt, via="") if multi else self.mappings(cfg, tgt, via=""))
+        rules = json.dumps(self.mappings_multi(cfg, tgt, via="") if multi else self.mappings(cfg, tgt, via="")) + self._home_key()
         # 0.27.13 (owner): set the redirect once after every start, even if the stored target is the same, so
         # the entry host is surely right after an update or restart (one script run / Cloudflare call)
         fresh = not self.rt.get("set_since_start")  # a failed run still waits for RETRY

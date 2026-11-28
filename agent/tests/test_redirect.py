@@ -583,3 +583,56 @@ class WeightedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NeutralHomeTest(unittest.TestCase):
+    """0.40.0 (owner): the start page of an entry leads to the neutral sign-in page /_pn/, other paths go on."""
+    RULES = [("start.example.ch", ["https://tv.a.myaddr.io:41000", "https://tv.b.myaddr.io:42000"]),
+             ("wish.example.ch", ["https://wish.a.myaddr.io:41000"])]
+
+    def test_htaccess_root_only_for_home_entries(self):
+        text = redirect.htaccess(self.RULES, 302, home=["start.example.ch"])
+        lines = text.splitlines()
+        for u in ("https://tv.a.myaddr.io:41000", "https://tv.b.myaddr.io:42000"):
+            i = lines.index("RewriteRule ^$ %s/_pn/ [R=302,L]" % u)
+            self.assertTrue(lines[i - 1].startswith("RewriteCond %{HTTP_HOST}"))
+            self.assertLess(i, lines.index("RewriteRule ^(.*)$ %s/$1 [R=302,L]" % u))
+        i = lines.index("RewriteRule ^$ https://tv.a.myaddr.io:41000/_pn/ [R=302,L]")
+        self.assertEqual(lines[i - 2], "RewriteCond %{REMOTE_ADDR} [02468ace]$ [NC]")  # same tunnel as the rest
+        self.assertNotIn("wish.a.myaddr.io:41000/_pn/", text)
+        self.assertEqual(redirect.htaccess(self.RULES, 302), redirect.htaccess(self.RULES, 302, home=[]))
+
+    def test_php_and_worker(self):
+        text = redirect.php(self.RULES, 302, home=["start.example.ch"])
+        self.assertIn("'https://tv.b.myaddr.io:42000'], true]", text)
+        self.assertIn("['https://wish.a.myaddr.io:41000']]", text)
+        self.assertIn("parse_url($uri, PHP_URL_PATH) === '/') $uri = '/_pn/';", text)
+        js = redirect.worker_js(self.RULES, 302, home=["start.example.ch"])
+        self.assertIn("home && url.pathname === '/' ? '/_pn/'", js)
+        table = json.loads(js.split("const RULES = ", 1)[1].split(";\n", 1)[0])
+        self.assertEqual([len(r) for r in table], [3, 2])
+
+
+class NeutralHomeAgentTest(RedirectAgentTest.__base__):
+    def setUp(self):
+        RedirectAgentTest.setUp(self)
+
+    def test_home_needs_push_ping_and_changes_the_key(self):
+        pp = self.agent.pushping
+        pp.store.update("pushping", {"home": ["start.example.ch"]})
+        self.assertEqual(self.r.home(), [])  # push ping off: nothing changes
+        self.assertEqual(self.r._home_key(), "")
+        pp.store.update("pushping", {"enabled": True})
+        self.assertEqual(self.r.home(), ["start.example.ch"])
+        self.assertEqual(self.r._home_key(), "|home:start.example.ch")
+
+    def test_home_entries_mark_cloudflare_rule(self):
+        self.store.update("redirect", {"provider": "cloudflare", "entry_host": "start.example.ch", "mode": "failover",
+                                       "providers": [{"id": "p2", "kind": "script"}],
+                                       "rules": [{"entry": "wish.example.ch", "sub": "wish", "via": "p2"},
+                                                 {"entry": "x.workers-muster.workers.dev", "sub": "", "via": ""}]})
+        self.assertEqual(self.r.home_entries(), [{"host": "start.example.ch", "ok": False},
+                                                 {"host": "wish.example.ch", "ok": True},
+                                                 {"host": "x.workers-muster.workers.dev", "ok": True}])
+        self.store.update("redirect", {"mode": "roundrobin"})
+        self.assertTrue(all(e["ok"] for e in self.r.home_entries()))

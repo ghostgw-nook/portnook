@@ -57,6 +57,9 @@ Page **Redirect** → **Push ping for apps**:
 - **Upload again without a change every (hours)**: `0` (default) uploads only when IP or port change. A number
   also rewrites the files at that interval, in case the storage loses files; there is no push for that,
 - **WebDAV folder**, **User**, **Password** (write-only), **Fetch address** (optional),
+- **Neutral entry** (optional): tick an entry so its start page shows the neutral sign-in page `/_pn/` in a
+  browser instead of the media server. Every other path is redirected as before, so apps keep working. Works with
+  the script provider (`.htaccess`, `index.php`) and the Cloudflare Worker, not with a single Cloudflare redirect rule,
 - **Save**. The card **Status** shows the device API, the last upload and Firebase.
 
 ## 4. Firebase (Android push)

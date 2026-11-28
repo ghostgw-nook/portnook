@@ -415,6 +415,16 @@ class PublisherTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             self.devices.set_settings({"enabled": True, "media_url": "http://192.168.1.10:8096", "refresh_hours": 500})
 
+    def test_home_entries_checked(self):
+        base = {"enabled": True, "media_url": "http://192.168.1.10:8096"}
+        self.devices.set_settings(dict(base, home=["Start.Example.ch.", "*.start.example.ch", "start.example.ch"]))
+        self.assertEqual(self.devices.settings()["home"], ["start.example.ch", "*.start.example.ch"])
+        for bad in (["x"], ["a b.ch"], "start.example.ch", ["h%d.example.ch" % i for i in range(21)]):
+            with self.assertRaises(ValidationError):
+                self.devices.set_settings(dict(base, home=bad))
+        self.devices.set_settings(base)
+        self.assertEqual(self.devices.settings()["home"], [])
+
     def test_no_target_no_upload(self):
         self.agent.ip = ""
         self.pub.tick()

@@ -224,6 +224,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                               headers={"Content-Disposition": 'attachment; filename="pn.php"'})
         if method == "GET" and path == "/api/pushping":
             return self._send(200, dict(self.agent.pushping.overview(), upload=self.agent.pushdrop.status(),
+                                         entries=self.agent.redirect.home_entries(),
                                          fcm=self.agent.pushfcm.status(), api_port=self.agent.pushapi.port))
         if method == "GET":
             m = _DOWNLOAD_RE.fullmatch(path)
@@ -284,6 +285,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 result = self.agent.pushping.set_settings(body)
                 self.agent.pushdrop.resolve()
                 self.agent.pushapi.sync()
+                self.agent.trigger_check()  # a changed neutral start page (Redirect.home) goes out with the next run
                 return self._send(200, result)
             if path == "/api/pushping/fcm":
                 return self._send(200, self.agent.pushfcm.set_account(body))
