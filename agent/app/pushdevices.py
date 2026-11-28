@@ -9,6 +9,8 @@ keeps per device: its X25519 public key, its push token, a random drop path and 
   of the media server), ``drop_base`` (public base URL of the zero-trust host), ``refresh_hours`` (rewrite the
   drops this often even without a change, 0 = only on a change; default 0, owner 2026-11-27).
   ``home``: entry hosts whose start page ``/`` leads to the neutral sign-in page ``/_pn/`` (owner 2026-11-28).
+  ``gate``: only set-up devices and signed-in browsers get through the proxy, ``gate_days``: how long a browser
+  sign-in holds (app/pushgate.py).
 * Tokens of the media server are never stored or logged; only the user id they belong to.
 """
 
@@ -19,7 +21,7 @@ import secrets
 import threading
 import time
 
-from . import httpc, pushcrypto, pushstore
+from . import httpc, pushcrypto, pushgate, pushstore
 from .log import log
 from .validate import ValidationError
 
@@ -85,7 +87,9 @@ class Devices:
                 "media_url": st.get("media_url") or "", "drop_base": st.get("drop_base") or "",
                 "refresh_hours": int(st.get("refresh_hours") or 0),
                 "storage": st.get("storage") if st.get("storage") in STORAGES else "webdav",
-                "home": [h for h in st.get("home") or [] if isinstance(h, str)]}
+                "home": [h for h in st.get("home") or [] if isinstance(h, str)],
+                "gate": st.get("gate") is True,
+                "gate_days": int(st.get("gate_days") or pushgate.DAYS_DEFAULT)}
 
     def set_settings(self, body):
         values = {"enabled": body.get("enabled") is True}
@@ -136,6 +140,16 @@ class Devices:
             values["upload_pass"] = password[:500]
         elif not upload:
             values["upload_pass"] = ""
+        # 0.40.0 (owner): only set-up devices get through the proxy (app/pushgate.py)
+        values["gate"] = body.get("gate") is True
+        try:
+            raw = body.get("gate_days")
+            days = pushgate.DAYS_DEFAULT if raw in (None, "") else int(raw)
+        except (TypeError, ValueError):
+            days = 0
+        if not 1 <= days <= pushgate.DAYS_MAX:
+            raise ValidationError("Browser-Anmeldung: 1 bis %d Tage." % pushgate.DAYS_MAX)
+        values["gate_days"] = days
         if values["enabled"] and not values["media_url"]:
             raise ValidationError("Adresse des Mediaservers fehlt.")
         self.store.update("pushping", values)
@@ -200,7 +214,7 @@ class Devices:
         for d in devices:
             d["push"] = bool(self.get(d["id"]).get("push_token"))
         pub = self.sign_pub()
-        hidden = ("push_token", "published_key", "published_drop")  # php_key is never in the overview
+        hidden = ("push_token", "published_key", "published_drop", "gate_key")  # php_key is never in the overview
         devices = [{k: v for k, v in d.items() if k not in hidden} for d in devices]
         return {"settings": self.settings(), "devices": devices, "sign_pub": pub.hex() if pub else ""}
 
@@ -264,12 +278,13 @@ class Devices:
             device = {"id": secrets.token_hex(8), "path": secrets.token_hex(16), "pub": pub,
                       "push_token": check_push_token(body.get("push_token")),
                       "platform": check_platform(body.get("platform")), "name": _clean_name(body.get("name")),
-                      "user_id": user_id, "user_name": user_name, "seq": 0, "created": now, "updated": now}
+                      "user_id": user_id, "user_name": user_name, "seq": 0, "created": now, "updated": now,
+                      "gate_key": pushgate.new_gate_key()}
             self._devices[device["id"]] = device
             self._save()
         log("push ping device %s registered (%s, %s, user %s)", device["id"], device["platform"], device["name"],
             user_name)
-        return self._answer(device)
+        return dict(self._answer(device), gate_key=device["gate_key"])
 
     def update(self, token, body):
         """New device key (rotation) and/or push token, for the same media server user."""
@@ -287,9 +302,12 @@ class Devices:
             if device.get("blocked"):
                 raise ValidationError("Gerät gesperrt.")
             device.update(changes)
+            if not device.get("gate_key"):  # registered before the gate (0.40.0 preview): gets one now
+                device["gate_key"] = pushgate.new_gate_key()
+                changes["gate_key"] = True
             device["updated"] = int(self.clock())
             self._save()
-            answer = self._answer(device)
+            answer = dict(self._answer(device), gate_key=device["gate_key"])
         log("push ping device %s updated (%s)", device_id, ", ".join(sorted(changes)) or "nothing")
         return answer
 

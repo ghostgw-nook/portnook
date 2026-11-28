@@ -10,7 +10,7 @@ import tempfile
 import threading
 import unittest
 
-from app import httpc
+from app import httpc, pushgate
 from app.pushapi import _Server
 from app.auth import Sessions
 from app.pushdevices import AuthError, Devices
@@ -829,3 +829,100 @@ class WebUiTest(unittest.TestCase):
         for name, texts in self.lang.items():
             with self.subTest(lang=name):
                 self.assertEqual(sorted(k for k in used if k not in texts), [])
+
+
+class GateTest(unittest.TestCase):
+    """0.40.0 (owner): only set-up devices and signed-in browsers get through the proxy (Zoraxy Forward Auth)."""
+
+    def setUp(self):
+        SignInTest.setUp(self)
+        self.store = self.devices.store
+        self.now = [1795000000]
+        self.server.gate.clock = lambda: self.now[0]
+        self.store.update("pushping", {"gate": True})
+
+    def post(self, path, body, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        conn.request("POST", path, json.dumps(body), dict({"Content-Type": "application/json"}, **(headers or {})))
+        res = conn.getresponse()
+        data = json.loads(res.read() or b"{}")
+        conn.close()
+        return res, data
+
+    def auth(self, headers):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        conn.request("GET", "/_pn/auth", headers=headers)
+        res = conn.getresponse()
+        res.read()
+        conn.close()
+        return res.status, res.getheader("Location")
+
+    def register(self):
+        res, data = self.post("/_pn/register", {"token": GOOD, "device_pub": PUB})
+        self.assertEqual(res.status, 200)
+        return data["device_id"], data["gate_key"]
+
+    def test_device_header(self):
+        device_id, key = self.register()
+        good = pushgate.header_value(device_id, key, self.now[0])
+        self.assertEqual(self.auth({"X-PN-Gate": good})[0], 200)
+        self.assertEqual(self.auth({"X-PN-Gate": pushgate.header_value(device_id, key, self.now[0] - 3 * 86400)})[0], 401)
+        self.assertEqual(self.auth({"X-PN-Gate": pushgate.header_value(device_id, "00" * 32, self.now[0])})[0], 401)
+        self.assertEqual(self.auth({"X-PN-Gate": good[:-1] + ("0" if good[-1] != "0" else "1")})[0], 401)
+        self.assertEqual(self.auth({})[0], 401)
+        self.devices.set_blocked(device_id, True)
+        self.assertEqual(self.auth({"X-PN-Gate": good})[0], 401)
+        self.devices.set_blocked(device_id, False)
+        self.devices.remove(device_id)
+        self.assertEqual(self.auth({"X-PN-Gate": good})[0], 401)
+        st = self.server.gate.status()
+        self.assertEqual((st["ok"], st["enabled"]), (1, True))
+
+    def test_browser_gets_the_page_others_401(self):
+        self.assertEqual(self.auth({"Accept": "text/html,application/xhtml+xml", "X-Forwarded-Method": "GET"}),
+                         (302, "/_pn/"))
+        self.assertEqual(self.auth({"Accept": "text/html", "X-Forwarded-Method": "POST"})[0], 401)
+        self.assertEqual(self.auth({"Accept": "application/json"})[0], 401)
+
+    def test_sign_in_sets_cookie_that_passes(self):
+        res, data = self.post("/_pn/login", dict(SignInTest.DEV, user="anna", password="pw-123"))
+        cookie = res.getheader("Set-Cookie")
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("Secure", cookie)
+        self.assertEqual(data["web"]["entry"]["AccessToken"], GOOD)
+        value = cookie.split(";", 1)[0]
+        self.assertEqual(self.auth({"Cookie": "other=1; " + value})[0], 200)
+        self.now[0] += 31 * 86400  # default 30 days
+        self.assertEqual(self.auth({"Cookie": value})[0], 401)
+        self.now[0] -= 31 * 86400
+        self.server.gate.sign_out_browsers()
+        self.assertEqual(self.auth({"Cookie": value})[0], 401)
+        self.assertEqual(self.auth({"Cookie": value.replace("c1.", "c1.1")})[0], 401)
+
+    def test_off_lets_everything_through_and_sets_no_cookie(self):
+        self.store.update("pushping", {"gate": False})
+        self.assertEqual(self.auth({}), (200, None))
+        res, _ = self.post("/_pn/login", dict(SignInTest.DEV, user="anna", password="pw-123"))
+        self.assertIsNone(res.getheader("Set-Cookie"))
+        res, data = self.post("/_pn/register", {"token": GOOD, "device_pub": PUB})
+        self.assertEqual(len(data["gate_key"]), 64)  # handed out anyway, for when it is switched on
+
+    def test_hello_tells_the_app(self):
+        res, data = SignInTest.get(self, "/_pn/hello")
+        self.assertTrue(json.loads(data)["gate"])
+
+    def test_old_device_gets_a_key_on_update(self):
+        device_id, _ = self.register()
+        with self.devices._lock:
+            self.devices._devices[device_id].pop("gate_key")
+        res, data = self.post("/_pn/device", {"token": GOOD, "device_id": device_id})
+        self.assertEqual(len(data["gate_key"]), 64)
+        self.assertNotIn("gate_key", json.dumps(self.devices.overview()))
+
+    def test_settings(self):
+        base = {"enabled": True, "media_url": "http://192.168.1.10:8096"}
+        self.devices.set_settings(dict(base, gate=True, gate_days=7))
+        self.assertEqual((self.devices.settings()["gate"], self.devices.settings()["gate_days"]), (True, 7))
+        for bad in (0, 400, "x"):
+            with self.assertRaises(ValidationError):
+                self.devices.set_settings(dict(base, gate=True, gate_days=bad))

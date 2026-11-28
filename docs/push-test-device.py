@@ -149,10 +149,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def http(method, url, body=None, follow=True):
+def http(method, url, body=None, follow=True, headers=None):
     """``(status, final url, body, location)``; status 0 when not reachable (body then holds the reason)."""
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method, headers={"User-Agent": UA, "Accept": "*/*"})
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers=dict({"User-Agent": UA, "Accept": "*/*"}, **(headers or {})))
     if data is not None:
         req.add_header("Content-Type", "application/json")
     handlers = [urllib.request.HTTPSHandler(context=ssl.create_default_context())]
@@ -254,8 +255,9 @@ def step_register(base, login, state_dir):
                  else "HTTP %d %s" % (status, answer.get("error", ""))):
         return None
     state = {"device_id": answer["device_id"], "drop_url": answer["drop_url"], "sign_pub": answer["sign_pub"],
-             "user": login.get("user_name", "")}
-    with open(os.path.join(state_dir, "state.json"), "w") as fh:
+             "user": login.get("user_name", ""), "gate_key": answer.get("gate_key", "")}
+    path = os.path.join(state_dir, "state.json")
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:  # holds the gate key
         json.dump(state, fh, indent=2)
     check("Abruf-Adresse erhalten", bool(state["drop_url"]), state["drop_url"] or "leer: Ablage in portnook einrichten")
     return state if state["drop_url"] else None
@@ -289,7 +291,40 @@ def step_fetch(state, state_dir, wait, target):
               "%s / %s" % (origin(plain["url"]), target))
     status, _, data, _ = http("GET", plain["url"].rstrip("/") + "/_pn/hello")
     check("Adresse aus der Datei erreichbar", status == 200, "HTTP %d" % status if status else data.decode())
+    step_gate(state, plain["url"])
     return plain
+
+
+def gate_header(state):
+    """``X-PN-Gate`` of this device (same as the app sends): HMAC-SHA256 with its gate key."""
+    msg = "v1.%s.%d" % (state["device_id"], int(time.time()))
+    return {"X-PN-Gate": "%s.%s" % (msg, hmac.new(bytes.fromhex(state["gate_key"]), msg.encode(),
+                                                    hashlib.sha256).hexdigest())}
+
+
+def step_gate(state, url):
+    """Gate (Türsteher): without the device header the media server is closed, with it open."""
+    print("5. Türsteher")
+    base = url.rstrip("/")
+    status, _, data, _ = http("GET", base + "/_pn/hello")
+    try:
+        on = json.loads(data).get("gate") is True
+    except ValueError:
+        on = False
+    if not on:
+        print("   aus (portnook -> Push-Ping -> Türsteher), keine Prüfung")
+        return
+    status, _, _, location = http("GET", base + "/System/Info/Public", follow=False, headers={"Accept": "text/html"})
+    check("Ohne Schlüssel: Anmeldeseite", status == 302 and location.endswith("/_pn/"),
+          "HTTP %d %s" % (status, location))
+    status, _, _, _ = http("GET", base + "/System/Info/Public", follow=False)
+    check("Ohne Schlüssel: gesperrt", status == 401, "HTTP %d (Zoraxy: Forward Auth bei der Regel an?)" % status)
+    if not state.get("gate_key"):
+        check("Mit Geräteschlüssel", False, "Gerät vor dem Türsteher registriert: Ordner %s löschen, neu starten"
+              % "pn-test-device")
+        return
+    status, _, data, _ = http("GET", base + "/System/Info/Public", follow=False, headers=gate_header(state))
+    check("Mit Geräteschlüssel: durch", status == 200, "HTTP %d" % status)
 
 
 def show(plain):

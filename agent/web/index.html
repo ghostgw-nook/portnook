@@ -667,6 +667,19 @@ h3 { font-size: 14px; margin: 16px 0 4px; }
     <h3>{{pping.home}}</h3>
     <p class="hint">{{pping.home_hint}}</p>
     <div id="pk-home"></div>
+    <h3>{{pping.gate}}</h3>
+    <p class="hint">{{pping.gate_hint}}</p>
+    <label class="inline"><input type="checkbox" id="pk-gate"> {{pping.gate_on}}</label>
+    <div class="cols">
+      <div><label for="pk-gate-days">{{pping.gate_days}}</label><input type="text" id="pk-gate-days" inputmode="numeric" placeholder="30"></div>
+    </div>
+    <details class="help"><summary>{{pping.gate_setup}}</summary><p>{{pping.gate_setup_text}}</p>
+      <dl><dt>Forward Auth Address</dt><dd><code id="pk-gate-addr"></code></dd>
+        <dt>Ignored Paths</dt><dd><code>/_pn/</code></dd>
+        <dt>Request Headers</dt><dd>{{pping.gate_leer}}</dd>
+        <dt>{{pping.gate_host}}</dt><dd>Authentication: <code>Forward Auth</code></dd></dl>
+      <p>{{pping.gate_setup_order}}</p></details>
+    <div class="actions"><button type="button" id="pk-gate-out">{{pping.gate_signout}}</button></div>
     <h3>{{pping.ablage}}</h3>
     <div class="cols">
       <div><label for="pk-storage">{{pping.ablage_art}}</label><select id="pk-storage">
@@ -1655,10 +1668,12 @@ async function refreshPushPing() {
     $("pk-refresh").value = s.refresh_hours || 0;
     $("pk-storage").value = s.storage || "webdav"; ppStorage();
     S.ppHome = s.home || [];
+    $("pk-gate").checked = !!s.gate; $("pk-gate-days").value = s.gate_days || 30;
     $("pk-up").value = up.upload_url || ""; $("pk-php-url").value = up.php_url || ""; $("pk-user").value = up.upload_user || ""; $("pk-base").value = s.drop_base || "";
   }
   $("pk-pass-state").textContent = up.upload_pass_set ? tx("js.gespeichert") : "";
   ppHome(p.entries || []);
+  $("pk-gate-addr").textContent = "http://" + location.hostname + ":" + (p.api_port || s.port || 8099) + "/_pn/auth";
   const where = s.storage === "cloudflare" ? (up.cf_base || (up.cf_ready ? tx("pping.noch_nichts") : tx("pping.kein_cf_token")))
     : s.storage === "php" ? (up.php_url || tx("js.kein_ziel_eingerichtet"))
     : s.storage === "script" ? (up.script_ready ? (up.script_base || tx("pping.noch_nichts")) : tx("pping.kein_script"))
@@ -1669,6 +1684,8 @@ async function refreshPushPing() {
     up.read_warning ? [tx("pping.abruf_test"), up.read_warning] : null,
     [tx("pping.firebase"), !f.account_set ? tx("pping.kein_konto") : f.last_error ? tx("pping.fehler") + f.last_error :
       f.project_id + (f.last_ok ? tx("js.ok_3") + age(f.last_ok) + " (" + f.sent + ")" : "")],
+    [tx("pping.gate"), !(p.gate || {}).enabled ? tx("pping.aus") : tx("pping.gate_stats").replace("%1", p.gate.ok).replace("%2", p.gate.refused) +
+      (p.gate.last ? " - " + tx("pping.gate_last") + age(p.gate.last) : " - " + tx("pping.gate_none"))],
     [tx("pping.gerate"), String(p.devices.length)]];
   if (p.sign_pub) rows.push([tx("pping.signatur"), p.sign_pub.slice(0, 16) + "…"]);
   dot("pk-dot", !s.enabled ? "" : (!p.api_port || up.last_error || f.last_error) ? "err" : up.read_warning ? "warn" : up.last_ok ? "ok" : "warn");
@@ -1704,11 +1721,17 @@ $("pk-save").addEventListener("click", (ev) => busy(ev.target, async () => {
   const b = { enabled: $("pk-on").checked, storage: $("pk-storage").value, port: $("pk-port").value.trim() || 8099, media_url: $("pk-media").value.trim(),
               refresh_hours: $("pk-refresh").value.trim() || 0, php_url: $("pk-php-url").value.trim(),
               drop_base: $("pk-base").value.trim(), upload_url: $("pk-up").value.trim(), upload_user: $("pk-user").value.trim(),
-              home: [...$("pk-home").querySelectorAll("input:checked")].map((x) => x.value) };
+              home: [...$("pk-home").querySelectorAll("input:checked")].map((x) => x.value),
+              gate: $("pk-gate").checked, gate_days: $("pk-gate-days").value.trim() || 30 };
   if ($("pk-pass").value) b.upload_pass = $("pk-pass").value;
   try { await api("POST", "/api/pushping", b); $("pk-pass").value = ""; msg("pk-msg", "ok", tx("js.gespeichert_3")); }
   catch (e) { msg("pk-msg", "err", esc(e.message)); }
   refreshPushPing();
+}));
+$("pk-gate-out").addEventListener("click", (ev) => busy(ev.target, async () => {
+  if (!confirm(tx("pping.gate_signout_q"))) return;
+  try { await api("POST", "/api/pushping/gate-signout", {}); msg("pk-msg", "ok", tx("pping.gate_signout_ok")); }
+  catch (e) { msg("pk-msg", "err", esc(e.message)); }
 }));
 $("pk-sa-up").addEventListener("click", (ev) => busy(ev.target, async () => {
   try { await api("POST", "/api/pushping/fcm", { service_account: $("pk-sa").value }); $("pk-sa").value = ""; msg("pk-fcm-msg", "ok", tx("js.gespeichert_3")); }

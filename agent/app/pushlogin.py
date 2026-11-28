@@ -72,8 +72,13 @@ class Login:
         token, user_id = str(data.get("AccessToken") or ""), str(user.get("Id") or "")
         if not token or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", user_id):
             raise AuthError("media server answer without token")
+        sid = str(data.get("ServerId") or "")[:64]
+        # where and how the web app keeps its sign-in, so signin.html can go on to it signed in without naming it
+        web = {"key": "jellyfin_credentials", "list": "Servers",
+               "entry": {"Id": sid, "AccessToken": token, "UserId": user_id, "manualAddressOnly": True,
+                         "LastConnectionMode": 2}} if sid else None
         return {"token": token, "user_id": user_id.lower(), "user_name": str(user.get("Name") or "")[:64],
-                "server_id": str(data.get("ServerId") or "")[:64]}
+                "server_id": sid, "web": web}
 
     # -- password ---------------------------------------------------------------------
     def password(self, body):

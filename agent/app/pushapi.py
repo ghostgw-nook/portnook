@@ -12,6 +12,8 @@ strips the prefix works too: ``/hello`` is the same as ``/_pn/hello``.
 * ``POST /_pn/register``: ``{token, device_pub, push_token?, platform?, name?}`` -> device id, drop URL,
   signing key.
 * ``POST /_pn/device``: ``{token, device_id, device_pub?, push_token?}`` -> key rotation / new push token.
+* ``GET  /_pn/auth``: the reverse proxy's question before every request when the gate is on (app/pushgate.py).
+  A good sign-in on the page also sets the browser cookie of the gate.
 
 ``token`` is the media server access token of the app's login; it is checked against the media server and
 never stored or logged. Failed checks are rate limited per client address.
@@ -28,6 +30,7 @@ import threading
 from .auth import Sessions
 from .log import log
 from .pushdevices import AuthError
+from .pushgate import Gate
 from .pushlogin import Login, LoginUnavailable
 from .validate import ValidationError
 
@@ -47,10 +50,11 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, addr, devices, limiter):
+    def __init__(self, addr, devices, limiter, gate=None):
         super().__init__(addr, _Handler)
         self.devices = devices
         self.limiter = limiter
+        self.gate = gate or Gate(devices)
         self.login = Login(devices)
 
 
@@ -72,9 +76,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             pass
         return peer
 
-    def _send(self, status, body):
+    def _send(self, status, body, headers=None):
         data = json.dumps(body).encode()
         self.send_response(status)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -133,7 +139,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             return self._page()
         if path == "/hello":
-            return self._send(200, {"ok": True, "v": 1})
+            return self._send(200, {"ok": True, "v": 1, "gate": self.server.gate.enabled()})
+        if path == "/auth":
+            status, extra = self.server.gate.decide(self.headers)
+            return self._send(status, {"ok": status == 200}, extra)
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -181,7 +190,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             log("push ping request crashed: %s: %s", err.__class__.__name__, str(err)[:200])
             return self._send(500, {"error": "internal error"})
         limiter.reset(ip)
-        self._send(200, answer)
+        extra = {}
+        if path in ("/login", "/code/check") and answer.get("user_id") and self.server.gate.enabled():
+            extra["Set-Cookie"] = self.server.gate.cookie(answer["user_id"])  # the browser may pass the gate now
+        self._send(200, answer, extra)
 
 
 class PushApi:
@@ -191,6 +203,7 @@ class PushApi:
         self.devices = devices
         self.listen = listen
         self.limiter = Sessions()
+        self.gate = Gate(devices)
         self._server = None
         self._port = None
         self._lock = threading.Lock()
@@ -205,7 +218,7 @@ class PushApi:
             if want is None:
                 return
             try:
-                self._server = _Server((self.listen, want), self.devices, self.limiter)
+                self._server = _Server((self.listen, want), self.devices, self.limiter, self.gate)
             except OSError as err:
                 log("push ping device API could not listen on %d: %s", want, err)
                 return

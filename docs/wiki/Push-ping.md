@@ -62,6 +62,15 @@ Page **Redirect** → **Push ping for apps**:
   the script provider (`.htaccess`, `index.php`) and the Cloudflare Worker, not with a single Cloudflare redirect rule,
 - **Save**. The card **Status** shows the device API, the last upload and Firebase.
 
+## Gate (optional)
+
+With **Let only set-up devices through**, the reverse proxy asks portnook before every request
+(Zoraxy: **SSO / Forward Auth**, address `http://<portnook>:<port>/_pn/auth`, ignored path `/_pn/`, request
+headers empty; then **Forward Auth** on the media server's proxy rule). portnook lets a request through when it
+carries the app's signed device header or the cookie a browser gets after signing in on `/_pn/`. Everyone else
+gets the neutral sign-in page (browsers) or 401. Save the settings first with the switch off, set up the proxy,
+then switch it on. Apps without push ping and casting do not get through while the gate is on.
+
 ## 4. Firebase (Android push)
 
 In the Firebase console: create a project, add the Android app, then **Project settings** → **Service accounts**

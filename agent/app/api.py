@@ -225,6 +225,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == "GET" and path == "/api/pushping":
             return self._send(200, dict(self.agent.pushping.overview(), upload=self.agent.pushdrop.status(),
                                          entries=self.agent.redirect.home_entries(),
+                                         gate=self.agent.pushapi.gate.status(),
                                          fcm=self.agent.pushfcm.status(), api_port=self.agent.pushapi.port))
         if method == "GET":
             m = _DOWNLOAD_RE.fullmatch(path)
@@ -291,6 +292,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, self.agent.pushfcm.set_account(body))
             if path == "/api/pushping/fcm-app":
                 return self._send(200, self.agent.pushfcm.set_client(body))
+            if path == "/api/pushping/gate-signout":
+                self.agent.pushapi.gate.sign_out_browsers()
+                return self._send(200, {"ok": True})
             if path == "/api/pushping/php-key":
                 self.agent.pushping.php_script(new_key=True)
                 return self._send(200, {"ok": True})

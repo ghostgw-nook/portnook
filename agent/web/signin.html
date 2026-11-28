@@ -89,8 +89,25 @@ async function call(path, body) {
 function done(result) {
   clearInterval(poll);
   document.querySelector("main").innerHTML = "<h1>" + tx("done") + "</h1>";
-  if (typeof window.pnDone === "function") window.pnDone(result);
-  try { (window.opener || window.parent).postMessage({ type: "pn-login", result }, "*"); } catch (e) { /* none */ }
+  if (typeof window.pnDone === "function") return window.pnDone(result);
+  const host = window.opener || (window.parent !== window ? window.parent : null);
+  if (host) {
+    try { host.postMessage({ type: "pn-login", result }, "*"); } catch (e) { /* none */ }
+    return;
+  }
+  // a plain browser: the sign-in also opened the gate for it (cookie), so it goes on to the web app of this
+  // address, signed in with the token it just got (where the app keeps that comes with the answer)
+  const w = result.web;
+  try {
+    if (!w || !/^[a-z_]{4,40}$/i.test(w.key) || !/^[A-Za-z]{2,20}$/.test(w.list)) throw new Error("none");
+    let c = {};
+    try { c = JSON.parse(localStorage.getItem(w.key) || "{}") || {}; } catch (e) { c = {}; }
+    const list = (Array.isArray(c[w.list]) ? c[w.list] : []).filter((x) => x && x.Id !== w.entry.Id);
+    list.unshift(Object.assign({}, w.entry, { ManualAddress: location.origin, DateLastAccessed: Date.now() }));
+    c[w.list] = list;
+    localStorage.setItem(w.key, JSON.stringify(c));
+  } catch (e) { /* storage blocked: the web app asks to sign in once more */ }
+  setTimeout(() => location.replace("/web/"), 600);
 }
 function codeIdle(text) {
   clearInterval(poll); poll = null;
