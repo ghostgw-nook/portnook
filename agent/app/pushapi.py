@@ -4,11 +4,11 @@ The proxy (NPM or Zoraxy) forwards ``https://<entry>/_pn/`` to ``http://<portnoo
 strips the prefix works too: ``/hello`` is the same as ``/_pn/hello``.
 
 * ``GET  /_pn/``: neutral sign-in page (code or user and password); it names neither portnook nor the media
-  server. Device data for the media server (``client``, ``device``, ``device_id``, ``version``) come as query.
+  server and looks different on every request (app/pushpage.py). Device data for the media server (``client``, ``device``, ``device_id``, ``version``) come as query.
 * ``GET  /_pn/hello``: ``{"ok": true}`` (lets the app tell this API from the media server).
 * ``POST /_pn/login``: ``{user, password, client?, device?, device_id?, version?}`` -> media server token.
-* ``POST /_pn/code/start``: ``{client?, ...}`` -> ``{code, secret}`` (Quick Connect).
-* ``POST /_pn/code/check``: ``{secret, client?, ...}`` -> ``{pending: true}`` or the media server token.
+* ``POST /_pn/code/start``: ``{client?, ...}`` -> ``{code, id}`` (Quick Connect; its secret stays in portnook).
+* ``POST /_pn/code/check``: ``{id, client?, ...}`` -> ``{pending: true}`` or the media server token.
 * ``POST /_pn/register``: ``{token, device_pub, push_token?, platform?, name?}`` -> device id, drop URL,
   signing key.
 * ``POST /_pn/device``: ``{token, device_id, device_pub?, push_token?}`` -> key rotation / new push token.
@@ -24,20 +24,33 @@ import http.server
 import ipaddress
 import json
 import os
+import random
 import socketserver
 import threading
+import urllib.parse
 
 from .auth import Sessions
 from .log import log
 from .pushdevices import AuthError
 from .pushgate import Gate
 from .pushlogin import Login, LoginUnavailable
+from .pushpage import render as render_page
 from .validate import ValidationError
 
 MAX_BODY = 16 * 1024
-PAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "signin.html")
-PAGE_CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; "
-            "base-uri 'none'; form-action 'none'")
+PAGE_CSP = ["style-src 'unsafe-inline'", "script-src 'unsafe-inline'", "connect-src 'self'", "base-uri 'none'",
+            "form-action 'none'"]
+_RNG = random.SystemRandom()
+
+
+def _csp():
+    rules = list(PAGE_CSP)
+    _RNG.shuffle(rules)
+    return "; ".join(["default-src 'none'"] + rules)
+
+
+def _json(body):
+    return json.dumps(body, separators=(",", ":")).encode()
 
 
 def _route(raw):
@@ -76,8 +89,19 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             pass
         return peer
 
+    def send_error(self, code, message=None, explain=None):
+        """Every error the HTTP layer raises (bad request line, too large headers, unknown method) answers like
+        the API does, not with the stock HTML page of the server library."""
+        self.close_connection = True
+        if code == 501:  # unknown method
+            code = 404
+        try:
+            self._send(code, {"error": "not found" if code == 404 else "bad request"})
+        except OSError:
+            pass
+
     def _send(self, status, body, headers=None):
-        data = json.dumps(body).encode()
+        data = _json(body)
         self.send_response(status)
         for k, v in (headers or {}).items():
             self.send_header(k, v)
@@ -94,26 +118,26 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         except ValueError:
             length = -1
         if not 0 < length <= MAX_BODY:
-            raise ValidationError("Anfrage zu gross oder leer.")
+            raise ValidationError("body too large or empty")
         try:
             data = json.loads(self.rfile.read(length))
         except ValueError:
-            raise ValidationError("Kein JSON.")
+            raise ValidationError("body not JSON")
         if not isinstance(data, dict):
-            raise ValidationError("Kein JSON-Objekt.")
+            raise ValidationError("body not a JSON object")
         return data
 
     def _page(self):
+        query = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
         try:
-            with open(PAGE, "rb") as fh:
-                data = fh.read()
+            data = render_page(query, self.headers.get("Accept-Language"), self.server.gate.device_seed())
         except OSError:
             return self._send(404, {"error": "not found"})
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", PAGE_CSP)
+        self.send_header("Content-Security-Policy", _csp())
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
@@ -184,8 +208,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             limiter.fail(ip)
             log("push ping refused for %s: %s", ip, str(err)[:120])
             return self._send(401, {"error": "not authorised"})
-        except ValidationError as err:
-            return self._send(400, {"error": str(err)})
+        except ValidationError as err:  # the detail goes to the log only, the answer stays plain
+            log("push ping request refused for %s: %s", ip, str(err)[:120])
+            return self._send(400, {"error": "bad request"})
         except Exception as err:  # never leak details
             log("push ping request crashed: %s: %s", err.__class__.__name__, str(err)[:200])
             return self._send(500, {"error": "internal error"})

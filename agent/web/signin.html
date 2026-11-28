@@ -1,149 +1,147 @@
 <!doctype html>
-<html lang="de">
+<html lang="@lang@">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Anmelden</title>
+<title>@t_title@</title>
 <style>
-:root { --bg: #f6f6f4; --card: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #dcdcd6; --acc: #3a3a36; --err: #b3261e; }
-@media (prefers-color-scheme: dark) { :root { --bg: #161614; --card: #22221f; --text: #ececea; --muted: #a3a39d; --line: #3a3a36; --acc: #dcdcd6; --err: #f2b8b5; } }
+/*# Template, put together for every request by app/pushpage.py: @name@ becomes a random name, @t_key@ a text
+    (one of several wordings); the colours, sizes and rule order change too. These notes are taken out. #*/
+/*@theme@*/
+/*[*/
 * { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px;
-  background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { width: 100%; max-width: 360px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
-h1 { font-size: 20px; margin: 0 0 16px; }
-.link { display: block; width: 100%; margin-top: 14px; background: none; border: none; color: var(--muted);
-  text-decoration: underline; font-size: 14px; padding: 6px; }
-label { display: block; font-size: 14px; margin: 10px 0 4px; color: var(--muted); }
-input { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
-button { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--acc); background: var(--acc); color: var(--card); font: inherit; cursor: pointer; }
-.go { width: 100%; margin-top: 16px; }
-.code { font: 600 34px/1.2 ui-monospace, Menlo, monospace; letter-spacing: 6px; text-align: center; padding: 14px 0; }
-.hint { color: var(--muted); font-size: 14px; }
-.err { color: var(--err); font-size: 14px; min-height: 20px; margin-top: 12px; }
-.hidden { display: none; }
+body { margin: 0; min-height: 100vh; display: flex; align-items: var(--@va@); justify-content: center; padding: 16px; background: var(--@bg@); color: var(--@fg@); font: var(--@fs@)/1.45 var(--@font@); }
+main { width: 100%; max-width: var(--@w@); background: var(--@card@); border: var(--@bw@) solid var(--@line@); border-radius: var(--@r@); padding: var(--@p@); box-shadow: var(--@sh@); margin-top: var(--@mt@); }
+h1 { font-size: var(--@h1@); margin: 0 0 16px; text-align: var(--@al@); font-weight: var(--@hw@); }
+.@link@ { display: block; width: 100%; margin-top: 14px; background: none; border: none; color: var(--@muted@); text-decoration: underline; font-size: 14px; padding: 6px; }
+label { display: block; font-size: 14px; margin: 10px 0 4px; color: var(--@muted@); }
+input { width: 100%; padding: 10px; border: 1px solid var(--@line@); border-radius: var(--@ri@); background: var(--@bg@); color: var(--@fg@); font: inherit; }
+button { padding: 10px 14px; border-radius: var(--@ri@); border: 1px solid var(--@acc@); background: var(--@acc@); color: var(--@card@); font: inherit; cursor: pointer; }
+.@go@ { width: 100%; margin-top: 16px; }
+.@code@ { font: 600 var(--@cs@)/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: var(--@ls@); text-align: center; padding: 14px 0; }
+.@hint@ { color: var(--@muted@); font-size: 14px; }
+.@err@ { color: var(--@red@); font-size: 14px; min-height: 20px; margin-top: 12px; }
+.@hide@ { display: none !important; }
+/*]*/
 </style>
 </head>
 <body>
 <main>
-  <h1 data-t="title">Anmelden</h1>
-  <section id="t-code">
-    <p class="hint" data-t="code_hint">Bestätige diesen Code auf einem Gerät, auf dem du schon angemeldet bist.</p>
-    <div class="code" id="code">······</div>
-    <p class="hint" id="code-state" data-t="code_wait">Warte auf Bestätigung …</p>
-    <button type="button" class="go hidden" id="code-go" data-t="code_go">Neuen Code anfordern</button>
-    <button type="button" class="link" data-tab="pw" data-t="to_pw">Mit Benutzer und Passwort fortfahren</button>
+  <h1>@t_title@</h1>
+  <section id="@s_code@">
+    <p class="@hint@">@t_code_hint@</p>
+    <div class="@code@" id="@code_box@">······</div>
+    <p class="@hint@" id="@code_state@">@t_wait@</p>
+    <button type="button" class="@go@ @hide@" id="@code_go@">@t_code_go@</button>
+    <button type="button" class="@link@" data-@d_tab@="@tab_pw@">@t_to_pw@</button>
   </section>
-  <section id="t-pw" class="hidden">
-    <form id="pw-form" autocomplete="on">
-      <label for="user" data-t="user">Benutzer</label><input id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-      <label for="pass" data-t="pass">Passwort</label><input id="pass" name="password" type="password" autocomplete="current-password">
-      <button type="submit" class="go" data-t="pw_go">Anmelden</button>
+  <section id="@s_pw@" class="@hide@">
+    <form id="@pw_form@" autocomplete="on">
+      <label for="@f_user@">@t_user@</label><input id="@f_user@" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <label for="@f_pass@">@t_pass@</label><input id="@f_pass@" name="password" type="password" autocomplete="current-password">
+      <button type="submit" class="@go@">@t_pw_go@</button>
     </form>
-    <button type="button" class="link" data-tab="code" data-t="to_code">Zurück zur Anmeldung mit Code</button>
+    <button type="button" class="@link@" data-@d_tab@="@tab_code@">@t_to_code@</button>
   </section>
-  <div class="err" id="err" role="alert"></div>
+  <div class="@err@" id="@err_box@" role="alert"></div>
 </main>
 <script>
 "use strict";
-const T = { en: { title: "Sign in", user: "User", pass: "Password",
-  code_hint: "Confirm this code on a device where you are already signed in.", code_go: "Request a new code",
-  to_pw: "Continue with user and password", to_code: "Back to sign-in with code",
-  code_wait: "Waiting for confirmation …", pw_go: "Sign in", done: "Signed in.", fail: "Sign-in failed.",
-  off: "Sign-in by code is not available.", busy: "Too many attempts. Try again later." },
-  de: { code_wait: "Warte auf Bestätigung …", done: "Angemeldet.", fail: "Anmeldung fehlgeschlagen.",
-  off: "Anmeldung per Code ist nicht verfügbar.", busy: "Zu viele Versuche. Später erneut versuchen." } };
-const L = (navigator.language || "de").slice(0, 2) === "de" ? "de" : "en";
-const tx = (k) => (T[L] && T[L][k]) || T.de[k] || k;
-document.documentElement.lang = L;
-if (L !== "de") document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = tx(el.dataset.t); });
-const $ = (id) => document.getElementById(id);
-const params = new URLSearchParams(location.search);
-function ownId() {  // a device id of this browser, kept so its sign-ins don't replace each other
+const @cf@ = /*@conf@*/;
+const @tx@ = (k) => @cf@.@k_t@[k] || "";
+const @by@ = (id) => document.getElementById(id);
+const @qs@ = new URLSearchParams(location.search);
+function @own@() {
+  /*# a device id of this browser, kept so its sign-ins don't replace each other #*/
   let id = "";
-  try { id = localStorage.getItem("pn-device") || ""; } catch (e) { /* storage blocked */ }
+  try { id = localStorage.getItem(@cf@.@k_dev@) || ""; } catch (e) { id = ""; }
   if (!/^[a-z0-9-]{8,64}$/.test(id)) {
-    id = "web-" + Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => b.toString(16).padStart(2, "0")).join("");
-    try { localStorage.setItem("pn-device", id); } catch (e) { /* storage blocked */ }
+    id = Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => b.toString(16).padStart(2, "0")).join("");
+    try { localStorage.setItem(@cf@.@k_dev@, id); } catch (e) { id = String(id); }
   }
   return id;
 }
-const dev = { client: params.get("client") || "Web", device: params.get("device") || "Browser",
-  device_id: params.get("device_id") || ownId(), version: params.get("version") || "1" };
-const base = location.pathname.replace(/\/[^/]*$/, "/");
-let poll = null;
-async function call(path, body) {
+const @dv@ = { client: @qs@.get("client") || "Web", device: @qs@.get("device") || "Browser",
+  device_id: @qs@.get("device_id") || @own@(), version: @qs@.get("version") || "1" };
+const @base@ = location.pathname.replace(/\/[^/]*$/, "/");
+let @poll@ = null;
+async function @call@(path, body) {
   let res;
   try {
-    res = await fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(Object.assign({}, dev, body)) });
-  } catch (e) { throw new Error(tx("fail")); }
+    res = await fetch(@base@ + path, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({}, @dv@, body)) });
+  } catch (e) { throw new Error(@tx@("@m_fail@")); }
   let data = {};
-  try { data = await res.json(); } catch (e) { /* empty */ }
-  if (res.status === 429) throw new Error(tx("busy"));
-  if (res.status === 409) throw new Error(tx("off"));
-  if (!res.ok) throw new Error(tx("fail"));
+  try { data = await res.json(); } catch (e) { data = {}; }
+  if (res.status === 429) throw new Error(@tx@("@m_busy@"));
+  if (res.status === 409) throw new Error(@tx@("@m_off@"));
+  if (!res.ok) throw new Error(@tx@("@m_fail@"));
   return data;
 }
-function done(result) {
-  clearInterval(poll);
-  document.querySelector("main").innerHTML = "<h1>" + tx("done") + "</h1>";
-  if (typeof window.pnDone === "function") return window.pnDone(result);
-  if (window.PnBridge && typeof window.PnBridge.postMessage === "function") {  // an app's web view
-    return window.PnBridge.postMessage(JSON.stringify(result));
-  }
+function @done@(result) {
+  clearInterval(@poll@);
+  document.querySelector("main").innerHTML = "<h1>" + @tx@("@m_done@") + "</h1>";
+  /*# an app's web view: it named its channel when it opened the page #*/
+  const br = @cf@.@k_br@ ? window[@cf@.@k_br@] : null;
+  if (br && typeof br.postMessage === "function") return br.postMessage(JSON.stringify(result));
   const host = window.opener || (window.parent !== window ? window.parent : null);
   if (host) {
-    try { host.postMessage({ type: "pn-login", result }, "*"); } catch (e) { /* none */ }
+    try { host.postMessage({ type: @cf@.@k_msg@, result }, "*"); } catch (e) { return; }
     return;
   }
-  // a plain browser: the sign-in also opened the gate for it (cookie), so it goes on to the web app of this
-  // address, signed in with the token it just got (where the app keeps that comes with the answer)
-  const w = result.web;
+  /*# a plain browser: the sign-in also opened the gate for it (cookie), so it goes on to the web app of this
+      address, signed in with the token it just got; where and how that app keeps it comes with the answer #*/
+  const w = result.web, name = /^[A-Za-z_]{2,40}$/;
+  let go = "/";
   try {
-    if (!w || !/^[a-z_]{4,40}$/i.test(w.key) || !/^[A-Za-z]{2,20}$/.test(w.list)) throw new Error("none");
+    if (!w || !name.test(w.key) || !name.test(w.list) || !name.test(w.addr) || !name.test(w.time)) throw new Error("-");
+    if (/^\/[A-Za-z0-9_\/-]{0,40}$/.test(w.go || "")) go = w.go;
     let c = {};
     try { c = JSON.parse(localStorage.getItem(w.key) || "{}") || {}; } catch (e) { c = {}; }
     const list = (Array.isArray(c[w.list]) ? c[w.list] : []).filter((x) => x && x.Id !== w.entry.Id);
-    list.unshift(Object.assign({}, w.entry, { ManualAddress: location.origin, DateLastAccessed: Date.now() }));
+    const entry = Object.assign({}, w.entry);
+    entry[w.addr] = location.origin;
+    entry[w.time] = Date.now();
+    list.unshift(entry);
     c[w.list] = list;
     localStorage.setItem(w.key, JSON.stringify(c));
-  } catch (e) { /* storage blocked: the web app asks to sign in once more */ }
-  setTimeout(() => location.replace("/web/"), 600);
+  } catch (e) { go = String(go); }
+  setTimeout(() => location.replace(go), 600);
 }
-function codeIdle(text) {
-  clearInterval(poll); poll = null;
-  $("code-state").textContent = text || ""; $("code-go").classList.remove("hidden");
+function @idle@(text) {
+  clearInterval(@poll@); @poll@ = null;
+  @by@("@code_state@").textContent = text || ""; @by@("@code_go@").classList.remove("@hide@");
 }
-async function codeStart() {
-  $("err").textContent = ""; clearInterval(poll);
-  $("code").textContent = "······"; $("code-go").classList.add("hidden"); $("code-state").textContent = tx("code_wait");
+async function @start@() {
+  @by@("@err_box@").textContent = ""; clearInterval(@poll@);
+  @by@("@code_box@").textContent = "······"; @by@("@code_go@").classList.add("@hide@");
+  @by@("@code_state@").textContent = @tx@("@m_wait@");
   try {
-    const r = await call("code/start", {});
-    $("code").textContent = r.code;
-    let left = 195;  // a code is valid 10 minutes; stop just before
-    poll = setInterval(async () => {
-      if (--left < 0) return codeIdle("");
-      try { const c = await call("code/check", { secret: r.secret }); if (!c.pending) done(c); }
-      catch (e) { $("err").textContent = e.message; codeIdle(""); }
+    const r = await @call@("code/start", {});
+    @by@("@code_box@").textContent = r.code;
+    let left = 195;  /*# a code is valid 10 minutes; stop just before #*/
+    @poll@ = setInterval(async () => {
+      if (--left < 0) return @idle@("");
+      try { const c = await @call@("code/check", { id: r.id }); if (!c.pending) @done@(c); }
+      catch (e) { @by@("@err_box@").textContent = e.message; @idle@(""); }
     }, 3000);
-  } catch (e) { $("err").textContent = e.message; codeIdle(""); }
+  } catch (e) { @by@("@err_box@").textContent = e.message; @idle@(""); }
 }
-function showTab(tab) {
-  $("t-code").classList.toggle("hidden", tab !== "code");
-  $("t-pw").classList.toggle("hidden", tab !== "pw");
-  $("err").textContent = "";
-  if (tab === "code") codeStart(); else { codeIdle(""); $("user").focus(); }
+function @show@(tab) {
+  @by@("@s_code@").classList.toggle("@hide@", tab !== "@tab_code@");
+  @by@("@s_pw@").classList.toggle("@hide@", tab !== "@tab_pw@");
+  @by@("@err_box@").textContent = "";
+  if (tab === "@tab_code@") @start@(); else { @idle@(""); @by@("@f_user@").focus(); }
 }
-document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
-$("code-go").addEventListener("click", codeStart);
-$("pw-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault(); $("err").textContent = "";
-  try { done(await call("login", { user: $("user").value, password: $("pass").value })); }
-  catch (e) { $("err").textContent = e.message; $("pass").value = ""; }
+document.querySelectorAll("[data-@d_tab@]").forEach((b) => b.addEventListener("click", () => @show@(b.getAttribute("data-@d_tab@"))));
+@by@("@code_go@").addEventListener("click", @start@);
+@by@("@pw_form@").addEventListener("submit", async (ev) => {
+  ev.preventDefault(); @by@("@err_box@").textContent = "";
+  try { @done@(await @call@("login", { user: @by@("@f_user@").value, password: @by@("@f_pass@").value })); }
+  catch (e) { @by@("@err_box@").textContent = e.message; @by@("@f_pass@").value = ""; }
 });
-codeStart();
+@start@();
 </script>
 </body>
 </html>

@@ -6,7 +6,8 @@ name and server id. The app then registers with that token (``/_pn/register``) a
 
 * Password: Jellyfin ``POST /Users/AuthenticateByName``.
 * Code: Jellyfin Quick Connect. ``start`` asks the media server for a code and a secret
-  (``/QuickConnect/Initiate``), the user confirms the code in a client that is already signed in, ``check``
+  (``/QuickConnect/Initiate``) and hands out the code with an id of its own (the secret stays in portnook),
+  the user confirms the code in a client that is already signed in, ``check``
   polls ``/QuickConnect/Connect`` and, once confirmed, signs in with ``/Users/AuthenticateWithQuickConnect``.
 
 The device data in the ``Authorization`` header (client, device, device id, version) comes from the app, so the
@@ -15,12 +16,18 @@ never stored or logged.
 """
 
 import re
+import secrets
+import threading
+import time
 
 from . import httpc
 from .pushdevices import AuthError
 
 _FIELD = re.compile(r"[^A-Za-z0-9 ._()+-]")
 _SECRET = re.compile(r"[A-Za-z0-9]{16,128}")
+_TICKET = re.compile(r"[0-9a-f]{32}")
+TICKET_TTL = 11 * 60  # Jellyfin keeps a code 10 minutes
+MAX_TICKETS = 500
 
 
 class LoginUnavailable(Exception):
@@ -45,8 +52,30 @@ def auth_header(body):
 
 
 class Login:
-    def __init__(self, devices):
+    def __init__(self, devices, clock=time.monotonic):
         self.devices = devices
+        self.clock = clock
+        self._tickets = {}  # ticket -> (media server secret, expiry); the secret never leaves portnook
+        self._lock = threading.Lock()
+
+    def _keep(self, secret):
+        now = self.clock()
+        ticket = secrets.token_hex(16)
+        with self._lock:
+            for t in [t for t, (_, exp) in self._tickets.items() if exp < now]:
+                del self._tickets[t]
+            while len(self._tickets) >= MAX_TICKETS:
+                del self._tickets[next(iter(self._tickets))]
+            self._tickets[ticket] = (secret, now + TICKET_TTL)
+        return ticket
+
+    def _secret_of(self, ticket):
+        with self._lock:
+            secret, exp = self._tickets.get(ticket, (None, 0))
+            if secret is None or exp < self.clock():
+                self._tickets.pop(ticket, None)
+                raise AuthError("code unknown or expired")
+        return secret
 
     def _call(self, method, path, body, payload=None):
         url = self.devices.settings()["media_url"]
@@ -74,9 +103,9 @@ class Login:
             raise AuthError("media server answer without token")
         sid = str(data.get("ServerId") or "")[:64]
         # where and how the web app keeps its sign-in, so signin.html can go on to it signed in without naming it
-        web = {"key": "jellyfin_credentials", "list": "Servers",
-               "entry": {"Id": sid, "AccessToken": token, "UserId": user_id, "manualAddressOnly": True,
-                         "LastConnectionMode": 2}} if sid else None
+        web = {"key": "jellyfin_credentials", "list": "Servers", "addr": "ManualAddress", "time": "DateLastAccessed",
+               "go": "/web/", "entry": {"Id": sid, "AccessToken": token, "UserId": user_id,
+                                       "manualAddressOnly": True, "LastConnectionMode": 2}} if sid else None
         return {"token": token, "user_id": user_id.lower(), "user_name": str(user.get("Name") or "")[:64],
                 "server_id": sid, "web": web}
 
@@ -105,13 +134,14 @@ class Login:
         code, secret = str(data.get("Code") or ""), str(data.get("Secret") or "")
         if not code or not _SECRET.fullmatch(secret):
             raise AuthError("media server answer without code")
-        return {"code": code, "secret": secret}
+        return {"code": code, "id": self._keep(secret)}
 
     def code_check(self, body):  # Jellyfin keeps a code 10 minutes (QuickConnectManager.Timeout); signin.html waits ~9.75
         """``{"pending": true}`` until the code is confirmed, then the login result."""
-        secret = str(body.get("secret") or "")
-        if not _SECRET.fullmatch(secret):
-            raise AuthError("secret format")
+        ticket = str(body.get("id") or "")
+        if not _TICKET.fullmatch(ticket):
+            raise AuthError("id format")
+        secret = self._secret_of(ticket)
         res = self._call("GET", "/QuickConnect/Connect?secret=" + secret, body)
         if res.status != 200:
             raise AuthError("code unknown or expired (%d)" % res.status)
@@ -121,4 +151,7 @@ class Login:
             raise AuthError("media server answer not JSON")
         if not state.get("Authenticated"):
             return {"pending": True}
-        return self._result(self._call("POST", "/Users/AuthenticateWithQuickConnect", body, {"Secret": secret}))
+        answer = self._result(self._call("POST", "/Users/AuthenticateWithQuickConnect", body, {"Secret": secret}))
+        with self._lock:
+            self._tickets.pop(ticket, None)  # used up
+        return answer

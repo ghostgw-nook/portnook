@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -247,18 +248,29 @@ class SignInTest(unittest.TestCase):
     def test_code_flow(self):
         status, start = self.post("/_pn/code/start", self.DEV)
         self.assertEqual((status, start["code"]), (200, "123456"))
-        status, data = self.post("/_pn/code/check", {"secret": start["secret"]})
+        self.assertNotIn("secret", start)  # the media server's secret stays in portnook
+        self.assertNotIn(FakeJellyfin.SECRET, json.dumps(start))
+        status, data = self.post("/_pn/code/check", {"id": start["id"]})
         self.assertEqual((status, data), (200, {"pending": True}))
         self.media.confirmed = True
-        status, data = self.post("/_pn/code/check", {"secret": start["secret"]})
+        status, data = self.post("/_pn/code/check", {"id": start["id"]})
         self.assertEqual((status, data["token"]), (200, GOOD))
+        self.assertEqual(self.post("/_pn/code/check", {"id": start["id"]})[0], 401)  # used up
+
+    def test_code_id_expires(self):
+        now = [1000.0]
+        self.server.login.clock = lambda: now[0]
+        _, start = self.post("/_pn/code/start", self.DEV)
+        now[0] += 12 * 60
+        self.assertEqual(self.post("/_pn/code/check", {"id": start["id"]})[0], 401)
 
     def test_code_off_is_409(self):
         self.media.qc_on = False
         self.assertEqual(self.post("/_pn/code/start", {})[0], 409)
 
     def test_unknown_secret_is_401(self):
-        self.assertEqual(self.post("/_pn/code/check", {"secret": "f" * 32})[0], 401)
+        self.assertEqual(self.post("/_pn/code/check", {"id": "f" * 32})[0], 401)
+        self.assertEqual(self.post("/_pn/code/check", {"secret": FakeJellyfin.SECRET})[0], 401)
 
     def test_code_starts_are_limited(self):
         statuses = [self.post("/_pn/code/start", {})[0] for _ in range(12)]
@@ -269,9 +281,59 @@ class SignInTest(unittest.TestCase):
         page = data.decode().lower()
         self.assertEqual(res.status, 200)
         self.assertIn("default-src 'none'", res.getheader("Content-Security-Policy"))
-        for word in ("jellyfin", "emby", "portnook", "mediaserver", "media server", "film", "server"):
+        for word in ("jellyfin", "emby", "portnook", "mediaserver", "media server", "film", "server", "manualaddress",
+                     "datelastaccessed", "/web/", "pnbridge", "pndone", "pn-", "quick", "secret", "/*#"):
             self.assertNotIn(word, page)
+        self.assertFalse(re.search(r"@[a-z_]+@|\x00", page))
         self.assertNotIn("portnook", (res.getheader("Server") or "").lower())
+
+    def test_page_differs_every_time(self):
+        pages = [self.get("/_pn/")[1] for _ in range(3)]
+        self.assertEqual(len(set(pages)), 3)
+        ids = [set(re.findall(rb'id="([a-z0-9]+)"', p)) for p in pages]
+        self.assertFalse(ids[0] & ids[1])
+
+    def test_page_language_and_bridge(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        conn.request("GET", "/_pn/?client=Moonfin", headers={"Accept-Language": "de-CH,de;q=0.9"})
+        res = conn.getresponse()
+        page = res.read().decode()
+        conn.close()
+        self.assertIn('lang="de"', page)
+        self.assertIn('"PnBridge"', page)  # the web view of an app from before bridge=
+        self.assertIn('"MyChan"', self.get("/_pn/?bridge=MyChan")[1].decode())
+        self.assertIn('lang="en"', self.get("/_pn/")[1].decode())
+
+    def test_device_key_name_is_stable(self):
+        a, b = self.get("/_pn/")[1].decode(), self.get("/_pn/")[1].decode()
+        key = re.findall(r'"(d[0-9a-f]{9})"', a)
+        self.assertEqual(len(key), 1)
+        self.assertIn('"%s"' % key[0], b)
+
+    def test_errors_are_plain_json(self):
+        port = self.server.server_address[1]
+        for method in ("OPTIONS", "PUT", "DELETE", "PATCH"):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request(method, "/_pn/")
+            res = conn.getresponse()
+            self.assertEqual((res.status, res.read()), (404, b'{"error":"not found"}'), method)
+            conn.close()
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.putrequest("GET", "/_pn/hello")
+        conn.putheader("X-Big", "a" * 70000)
+        conn.endheaders()
+        res = conn.getresponse()
+        self.assertEqual(res.getheader("Content-Type"), "application/json; charset=utf-8")
+        self.assertNotIn(b"<", res.read())
+        conn.close()
+        self.assertEqual(self.get("/_pn/hello")[1], b'{"ok":true,"v":1,"gate":false}')
+
+    def test_bad_body_says_nothing_more(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        conn.request("POST", "/_pn/login", body=b"{", headers={"Content-Type": "application/json"})
+        res = conn.getresponse()
+        self.assertEqual((res.status, res.read()), (400, b'{"error":"bad request"}'))
+        conn.close()
 
     def test_missing_device_id_gets_a_stable_one(self):
         self.post("/_pn/code/start", {})

@@ -79,6 +79,10 @@ class Gate:
             self.devices.store.update("pushping", {"gate_secret": secret})
         return bytes.fromhex(secret)
 
+    def device_seed(self):
+        """Fixed per install (until browsers are signed out): the sign-in page derives names from it."""
+        return hashlib.sha256(b"page|" + self._secret()).digest()
+
     def sign_out_browsers(self):
         self.devices.store.update("pushping", {"gate_secret": secrets.token_hex(32)})
         log("push ping gate: every browser signed out")

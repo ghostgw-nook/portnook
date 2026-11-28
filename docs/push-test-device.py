@@ -230,7 +230,7 @@ def step_sign_in(base, use_password):
           % start["code"])
     for _ in range(195):
         time.sleep(3)
-        status, answer = api(base, "code/check", dict(dev, secret=start["secret"]))
+        status, answer = api(base, "code/check", dict(dev, id=start["id"]))
         if status != 200:
             check("Code bestätigt", False, "abgelaufen oder abgelehnt (HTTP %d)" % status)
             return None
