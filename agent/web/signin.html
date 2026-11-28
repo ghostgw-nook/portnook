@@ -90,6 +90,9 @@ function done(result) {
   clearInterval(poll);
   document.querySelector("main").innerHTML = "<h1>" + tx("done") + "</h1>";
   if (typeof window.pnDone === "function") return window.pnDone(result);
+  if (window.PnBridge && typeof window.PnBridge.postMessage === "function") {  // an app's web view
+    return window.PnBridge.postMessage(JSON.stringify(result));
+  }
   const host = window.opener || (window.parent !== window ? window.parent : null);
   if (host) {
     try { host.postMessage({ type: "pn-login", result }, "*"); } catch (e) { /* none */ }
