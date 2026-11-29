@@ -7,8 +7,10 @@ with the client's headers and ``X-Forwarded-Host`` / ``X-Forwarded-URI``). portn
 * ``302 /_pn/`` for a browser page without them (the neutral sign-in page), ``401`` for anything else.
 
 Device header ``X-PN-Gate: v1.<device id>.<unix time>.<hmac>``: HMAC-SHA256 with the device's gate key (handed out
-once at registration, kept by the app) over ``v1.<device id>.<unix time>``. Valid for ``WINDOW`` seconds around
-the time it names, so a player that opened a stream with it keeps going; a blocked or removed device is out at once.
+once at registration, kept by the app) over ``v1.<device id>.<unix time>``. Valid ``WINDOW`` seconds around the
+time it names (the app sets its clock by the server's ``Date``), so a header seen on the way is soon worthless. For
+media streams (``/Videos/<id>/…``, ``/Audio/<id>/…``) it stays good ``STREAM_WINDOW`` after that time, since a
+player keeps the header it started with for the whole film. A blocked or removed device is out at once.
 
 Browser cookie ``pn_gate=c1.<expiry>.<user id>.<hmac>``: set by the sign-in page after a good sign-in (code or
 password, checked by the media server). HMAC-SHA256 with portnook's gate secret; a new secret signs every
@@ -30,7 +32,9 @@ from .log import log
 
 HEADER = "X-PN-Gate"
 COOKIE = "pn_gate"
-WINDOW = 2 * 86400  # a device header is good this long before and after the time it names
+WINDOW = 600  # a device header is good this long before and after the time it names
+STREAM_WINDOW = 86400  # ... and this long after it for media streams (a player keeps its header)
+_STREAM_RE = re.compile(r"(?:/[^/?#]+)?/(?:videos|audio)/[0-9a-f-]{32,36}/", re.I)
 DAYS_DEFAULT = 30
 DAYS_MAX = 365
 
@@ -89,13 +93,14 @@ class Gate:
         log("push ping gate: every browser signed out")
 
     # -- device header -----------------------------------------------------------
-    def check_header(self, value):
-        """Device id for a valid header, else None."""
+    def check_header(self, value, stream=False):
+        """Device id for a valid header, else None. ``stream``: the request is for a media stream."""
         m = _HEADER_RE.fullmatch(str(value or "").strip())
         if not m:
             return None
         device_id, when, sig = m.group(1), int(m.group(2)), m.group(3)
-        if abs(self.clock() - when) > WINDOW:
+        age = self.clock() - when
+        if age < -WINDOW or age > (STREAM_WINDOW if stream else WINDOW):
             return None
         device = self.devices.get(device_id)
         if not device or device.get("blocked") or not device.get("gate_key"):
@@ -127,7 +132,9 @@ class Gate:
         now = int(self.clock())
         if not self.enabled():
             return 200, {}
-        ok = bool(self.check_header(headers.get(HEADER))) or self.check_cookie(headers.get("Cookie"))
+        uri = headers.get("X-Forwarded-Uri") or headers.get("X-Original-Uri") or "/"
+        stream = bool(_STREAM_RE.match(uri))
+        ok = bool(self.check_header(headers.get(HEADER), stream)) or self.check_cookie(headers.get("Cookie"))
         with self._lock:
             self.stats["ok" if ok else "refused"] += 1
             self.stats["last"] = now
@@ -139,7 +146,6 @@ class Gate:
         page = "text/html" in (headers.get("Accept") or "")
         if method == "GET" and page:
             # back to the page asked for after signing in (a path on the same site only)
-            uri = headers.get("X-Forwarded-Uri") or headers.get("X-Original-Uri") or "/"
             back = "" if not re.fullmatch(r"/(?![/\\])[^\s]{0,500}", uri) or uri.startswith("/_pn") else uri
             return 302, {"Location": "/_pn/" + ("?r=" + urllib.parse.quote(back, safe="") if back else "")}
         return 401, {}

@@ -990,6 +990,18 @@ class GateTest(unittest.TestCase):
         good = pushgate.header_value(device_id, key, self.now[0])
         self.assertEqual(self.auth({"X-PN-Gate": good})[0], 200)
         self.assertEqual(self.auth({"X-PN-Gate": pushgate.header_value(device_id, key, self.now[0] - 3 * 86400)})[0], 401)
+        # short-lived: 10 minutes either way, longer only for media streams a player keeps open
+        old = pushgate.header_value(device_id, key, self.now[0] - 3600)
+        self.assertEqual(self.auth({"X-PN-Gate": pushgate.header_value(device_id, key, self.now[0] - 500)})[0], 200)
+        self.assertEqual(self.auth({"X-PN-Gate": old})[0], 401)
+        self.assertEqual(self.auth({"X-PN-Gate": pushgate.header_value(device_id, key, self.now[0] + 3600)})[0], 401)
+        item = "/Videos/" + "ab" * 16 + "/hls1/main/12.ts"
+        self.assertEqual(self.auth({"X-PN-Gate": old, "X-Forwarded-Uri": item})[0], 200)
+        self.assertEqual(self.auth({"X-PN-Gate": old, "X-Forwarded-Uri": "/jf" + item.lower()})[0], 200)
+        self.assertEqual(self.auth({"X-PN-Gate": old, "X-Forwarded-Uri": "/Users/Me"})[0], 401)
+        self.assertEqual(self.auth({"X-PN-Gate": old, "X-Forwarded-Uri": "/a/b/Videos/" + "ab" * 16 + "/x"})[0], 401)
+        self.assertEqual(self.auth({"X-PN-Gate": pushgate.header_value(device_id, key, self.now[0] - 2 * 86400),
+                                    "X-Forwarded-Uri": item})[0], 401)
         self.assertEqual(self.auth({"X-PN-Gate": pushgate.header_value(device_id, "00" * 32, self.now[0])})[0], 401)
         self.assertEqual(self.auth({"X-PN-Gate": good[:-1] + ("0" if good[-1] != "0" else "1")})[0], 401)
         self.assertEqual(self.auth({})[0], 401)
@@ -999,7 +1011,7 @@ class GateTest(unittest.TestCase):
         self.devices.remove(device_id)
         self.assertEqual(self.auth({"X-PN-Gate": good})[0], 401)
         st = self.server.gate.status()
-        self.assertEqual((st["ok"], st["enabled"]), (1, True))
+        self.assertEqual((st["ok"], st["enabled"]), (4, True))
 
     def test_browser_gets_the_page_others_401(self):
         self.assertEqual(self.auth({"Accept": "text/html,application/xhtml+xml", "X-Forwarded-Method": "GET"}),
