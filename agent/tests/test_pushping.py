@@ -273,8 +273,40 @@ class SignInTest(unittest.TestCase):
         self.assertEqual(self.post("/_pn/code/check", {"secret": FakeJellyfin.SECRET})[0], 401)
 
     def test_code_starts_are_limited(self):
-        statuses = [self.post("/_pn/code/start", {})[0] for _ in range(12)]
-        self.assertEqual((statuses[0], statuses[-1]), (200, 429))
+        statuses = [self.post("/_pn/code/start", {})[0] for _ in range(21)]
+        self.assertEqual((statuses[0], statuses[19], statuses[20]), (200, 200, 429))
+
+    def test_page_views_do_not_lock_out_sign_ins(self):
+        for _ in range(8):
+            self.post("/_pn/code/start", {})
+        self.assertEqual(self.post("/_pn/login", {"user": "anna", "password": "pw-123"})[0], 200)
+
+    def raw_post(self, path, body, headers):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        conn.request("POST", path, body=json.dumps(body), headers=dict({"Content-Type": "application/json"}, **headers))
+        res = conn.getresponse()
+        res.read()
+        conn.close()
+        return res
+
+    def test_failed_sign_ins_lock_with_retry_after(self):
+        for _ in range(5):
+            self.post("/_pn/login", {"user": "anna", "password": "nope"})
+        res = self.raw_post("/_pn/login", {"user": "anna", "password": "pw-123"}, {})
+        self.assertEqual(res.status, 429)
+        self.assertTrue(0 < int(res.getheader("Retry-After")) <= 600)
+
+    def test_forged_forwarded_for_does_not_dodge_the_lock(self):
+        # the proxy appends the address it saw; a client's own entries in front of it don't count
+        for i in range(5):
+            self.raw_post("/_pn/login", {"user": "anna", "password": "nope"},
+                          {"X-Forwarded-For": "198.51.100.%d, 203.0.113.9" % i})
+        res = self.raw_post("/_pn/login", {"user": "anna", "password": "nope"},
+                            {"X-Forwarded-For": "198.51.100.77, 203.0.113.9"})
+        self.assertEqual(res.status, 429)
+        res = self.raw_post("/_pn/login", {"user": "anna", "password": "pw-123"},
+                            {"X-Forwarded-For": "203.0.113.10"})
+        self.assertEqual(res.status, 200)  # another visitor is not locked out
 
     def test_page_is_neutral(self):
         res, data = self.get("/_pn/")

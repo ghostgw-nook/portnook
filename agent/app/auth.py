@@ -111,6 +111,18 @@ class Sessions:
             self._all_fails = [t for t in self._all_fails if now - t < LOGIN_WINDOW]
             return len(recent) >= LOGIN_FAILS or len(self._all_fails) >= LOGIN_FAILS_GLOBAL
 
+    def retry_after(self, ip):
+        """Seconds until ``ip`` may try again (at least 1)."""
+        now = self.clock()
+        with self._lock:
+            mine = sorted(self._fails.get(ip, []))
+            waits = []
+            if len(mine) >= LOGIN_FAILS:
+                waits.append(mine[-LOGIN_FAILS] + LOGIN_WINDOW - now)
+            if len(self._all_fails) >= LOGIN_FAILS_GLOBAL:
+                waits.append(sorted(self._all_fails)[-LOGIN_FAILS_GLOBAL] + LOGIN_WINDOW - now)
+        return max(1, int(max(waits or [1]) + 0.999))
+
     def fail(self, ip):
         with self._lock:
             now = self.clock()

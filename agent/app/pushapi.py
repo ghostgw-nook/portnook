@@ -27,6 +27,7 @@ import os
 import random
 import socketserver
 import threading
+import time
 import urllib.parse
 
 from .auth import Sessions
@@ -38,6 +39,9 @@ from .pushpage import render as render_page
 from .validate import ValidationError
 
 MAX_BODY = 16 * 1024
+CODE_STARTS = 20  # code requests per client address and window (every page view asks for one)
+CODE_STARTS_GLOBAL = 200
+CODE_WINDOW = 600
 PAGE_CSP = ["style-src 'unsafe-inline'", "script-src 'unsafe-inline'", "connect-src 'self'", "base-uri 'none'",
             "form-action 'none'"]
 _RNG = random.SystemRandom()
@@ -59,6 +63,33 @@ def _route(raw):
     return path[len("/_pn"):] if path.startswith("/_pn/") else path
 
 
+class _Starts:
+    """Limit for code requests, apart from failed sign-ins: opening the page is no failed attempt, but every code
+    makes the media server keep one, so they are capped per address and overall."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._seen = {}
+        self._all = []
+
+    def take(self, ip):
+        """True if ``ip`` may ask for one more code now (and counts it)."""
+        now = self.clock()
+        with self._lock:
+            mine = [t for t in self._seen.get(ip, []) if now - t < CODE_WINDOW]
+            self._all = [t for t in self._all if now - t < CODE_WINDOW]
+            if len(mine) >= CODE_STARTS or len(self._all) >= CODE_STARTS_GLOBAL:
+                self._seen[ip] = mine
+                return False
+            mine.append(now)
+            self._seen[ip] = mine
+            self._all.append(now)
+            if len(self._seen) > 5000:  # forget quiet addresses
+                self._seen = {k: v for k, v in self._seen.items() if v and now - v[-1] < CODE_WINDOW}
+            return True
+
+
 class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -69,6 +100,7 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.limiter = limiter
         self.gate = gate or Gate(devices)
         self.login = Login(devices)
+        self.starts = _Starts()
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -80,8 +112,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     @property
     def client_ip(self):
+        # the proxy in the LAN appends the address it saw (Zoraxy, NPM); entries before it come from the client
+        # and could be anything, so only the last one counts
         peer = self.client_address[0]
-        forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
         try:
             if forwarded and ipaddress.ip_address(peer).is_private:
                 return str(ipaddress.ip_address(forwarded))
@@ -178,7 +212,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         limiter = self.server.limiter
         if limiter.blocked(ip):
             self.close_connection = True
-            return self._send(429, {"error": "too many attempts"})
+            return self._send(429, {"error": "too many attempts"}, {"Retry-After": str(limiter.retry_after(ip))})
         try:
             body = self._body()
             if not str(body.get("device_id") or "").strip():
@@ -189,8 +223,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             login = self.server.login
             if path == "/login":
                 answer = login.password(body)
-            elif path == "/code/start":  # counts as an attempt: every start makes the media server keep a code
-                limiter.fail(ip)
+            elif path == "/code/start":  # own limit: opening the page is no failed attempt
+                if not self.server.starts.take(ip):
+                    self.close_connection = True
+                    return self._send(429, {"error": "too many attempts"}, {"Retry-After": str(CODE_WINDOW // 4)})
                 return self._send(200, login.code_start(body))
             elif path == "/code/check":
                 answer = login.code_check(body)
