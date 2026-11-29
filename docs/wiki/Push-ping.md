@@ -73,9 +73,51 @@ then switch it on. Apps without push ping and casting do not get through while t
 
 ## 4. Firebase (Android push)
 
-In the Firebase console: create a project, add the Android app, then **Project settings** → **Service accounts**
-→ **Generate new private key**. Paste the JSON into **Service account (JSON)** and save. The key is stored
-write-only (`/data/push/fcm-key.pem`, mode 600) and never shown again.
+Every portnook uses **its own** Firebase project. Nothing is shared with other users or with the app's makers, and
+the push message carries no address, only "fetch again". Firebase is free for this (the no-cost Spark plan).
+
+**Names are not unique, so you can use the same ones as everyone else:**
+
+| Name | Unique? | What to enter |
+|---|---|---|
+| Project name | no, any name | e.g. `portnook` |
+| Project ID | yes, worldwide | Firebase adds a suffix itself (`portnook-1a2b3`); just accept it |
+| Android package name | no, any number of projects may register the same one | exactly the package name of the app you install, see below |
+
+The package name must match the app exactly, otherwise the app gets no push token:
+
+- Moonfin test build with push ping: `org.moonfin.androidtv.test`
+- a build of your own: the `applicationId` of that build (with any suffix such as `.test`)
+
+You can register several package names in the same project (step 2 again); portnook picks the one that matches
+the device.
+
+Steps in the [Firebase console](https://console.firebase.google.com):
+
+1. **Create a project**. Google Analytics is not needed, switch it off.
+2. On the project page click the **Android** icon (**Add app**). Enter the package name. App nickname and
+   SHA-1 are optional, leave them empty. **Register app**, then **Download google-services.json**. Skip the
+   remaining steps (SDK, Gradle); the app does not need them.
+3. **Project settings** (gear icon) → **Service accounts** → **Generate new private key** → **Generate key**.
+   A second JSON file is downloaded. Keep it private: it lets anyone send push messages in your project.
+
+In portnook, **Push ping** → card **Firebase (Android push)**:
+
+4. Paste the content of **google-services.json** into **App configuration (google-services.json)** and click
+   **Save app configuration**. The package names it contains are shown next to the label. These values are
+   public; portnook hands them to Android devices at registration so the app can get a push token without a
+   Firebase setup of its own.
+5. Paste the content of the **private key file** into **Service account (JSON)** and click **Save service
+   account**. It is stored write-only (`/data/push/fcm-key.pem`, mode 600) and never shown again. The card then
+   shows `Project: <project ID>`. You can delete the downloaded key file afterwards.
+6. Sign the device in again (or delete it under **Devices** and sign in), so it registers with the new
+   configuration. The **Push** column in **Devices** then shows a token.
+
+**Check:** change the port (or switch the tunnel) while the app is open. The log shows `push ping: 1 drop(s) published` and
+`push ping: 1 of 1 device(s) pinged`, and the app follows without a restart.
+
+If the app was built with its own Firebase project (its own `google-services.json`), its tokens belong to that
+project and portnook cannot reach them; the app then sees a new address only at the next start.
 
 Without a service account everything works, but Android devices only see a new address at the next app start.
 iOS and tvOS follow later.
