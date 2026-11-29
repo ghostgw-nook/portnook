@@ -160,5 +160,9 @@ class Publisher:
                 "cf_base": st.get("cf_base") or "", "cf_ready": pushstore.CloudflareWorker(self).ready(),
                 "script_base": st.get("script_base") or "", "script_ready": pushstore.SshScript(self).ready(),
                 "php_url": st.get("php_url") or "", "php_key_set": bool(st.get("php_key")),
-                "last_ok": self.rt["last_ok"], "last_error": self.rt["last_error"],
+                # after a restart nothing was uploaded yet, but the files out there may well be current: the
+                # newest upload kept with the devices stands in until the next one
+                "last_ok": self.rt["last_ok"] or max([int(d.get("published_at") or 0) for d in self.devices.list()
+                                                      if not d.get("blocked")] or [0]),
+                "last_error": self.rt["last_error"],
                 "read_warning": self.rt["read_warning"]}

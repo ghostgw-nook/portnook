@@ -469,6 +469,15 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(len([c for c in self.host.calls if c[0] == "PUT"]), 1)
         self.assertEqual(len(self.pings), 1)
 
+    def test_status_after_a_restart_shows_the_last_upload(self):
+        self.assertEqual(self.pub.status()["last_ok"], 0)
+        self.pub.tick()
+        when = self.pub.status()["last_ok"]
+        self.assertTrue(when)
+        self.now[0] += 600
+        fresh = type(self.pub)(self.agent, self.devices, request=self.host, clock=lambda: self.now[0])
+        self.assertEqual(fresh.status()["last_ok"], when)  # kept with the devices, not "nothing uploaded"
+
     def test_port_change_republishes_and_pings(self):
         self.pub.tick()
         self.agent.port = 40000
