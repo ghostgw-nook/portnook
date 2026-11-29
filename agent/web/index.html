@@ -771,7 +771,7 @@ const I18N = (() => {
       if (PF_I18N[b]) { lang = b; break; }
     }
   }
-  if (!lang) lang = "de";
+  if (!lang) lang = "en";  // a browser language portnook has no texts for: English
   return { pref, lang, dict: Object.assign({}, PF_I18N.de || {}, PF_I18N[lang] || {}) };
 })();
 function tx(key) { const v = I18N.dict[key]; return v == null ? key : v; }
