@@ -107,6 +107,9 @@ function @done@(result) {
     c[w.list] = list;
     localStorage.setItem(w.key, JSON.stringify(c));
   } catch (e) { go = String(go); }
+  /*# back to the page the gate stopped (a path on this site only) #*/
+  const back = @qs@.get("r") || "";
+  if (/^\/(?![\/\\])/.test(back) && back.length <= 500) go = back;
   setTimeout(() => location.replace(go), 600);
 }
 function @idle@(text) {

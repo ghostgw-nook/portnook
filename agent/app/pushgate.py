@@ -24,6 +24,7 @@ import re
 import secrets
 import threading
 import time
+import urllib.parse
 
 from .log import log
 
@@ -137,7 +138,10 @@ class Gate:
         method = (headers.get("X-Forwarded-Method") or "GET").upper()
         page = "text/html" in (headers.get("Accept") or "")
         if method == "GET" and page:
-            return 302, {"Location": "/_pn/"}
+            # back to the page asked for after signing in (a path on the same site only)
+            uri = headers.get("X-Forwarded-Uri") or headers.get("X-Original-Uri") or "/"
+            back = "" if not re.fullmatch(r"/(?![/\\])[^\s]{0,500}", uri) or uri.startswith("/_pn") else uri
+            return 302, {"Location": "/_pn/" + ("?r=" + urllib.parse.quote(back, safe="") if back else "")}
         return 401, {}
 
     def status(self):

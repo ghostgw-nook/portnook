@@ -476,6 +476,17 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual((self.opened()["url"], self.opened()["seq"]), ("https://jf.familie-muster.example.ch:40000", 2))
         self.assertEqual(len(self.pings), 2)
 
+    def test_gate_hosts_go_into_the_file_only_with_the_gate_on(self):
+        self.pub.tick()
+        self.assertNotIn("gate_hosts", self.opened())
+        self.store.update("pushping", {"gate_hosts": ["wish.example.org"]})
+        self.pub.tick()
+        self.assertNotIn("gate_hosts", self.opened())  # gate off: nothing changes
+        self.store.update("pushping", {"gate": True})
+        self.pub.tick()
+        self.assertEqual(self.opened()["gate_hosts"], ["wish.example.org"])
+        self.assertEqual(self.devices.register(GOOD, {"device_pub": PUB})["gate_hosts"], ["wish.example.org"])
+
     def test_drop_url_falls_back_to_upload_url(self):
         self.assertEqual(self.dev["drop_url"], "https://dav.example.ch/pn/%s.bin"
                          % self.devices.get(self.dev["device_id"])["path"])
@@ -925,6 +936,24 @@ class WebUiTest(unittest.TestCase):
                 self.assertEqual(sorted(k for k in used if k not in texts), [])
 
 
+class GateHostsSettingTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.devices = Devices(self.tmp, Store(os.path.join(self.tmp, "agent.json")), request=FakeMedia())
+
+    def save(self, hosts):
+        return self.devices.set_settings({"enabled": True, "media_url": "http://192.168.1.10:8096", "gate": True,
+                                          "gate_hosts": hosts})
+
+    def test_hosts_are_checked_and_cleaned(self):
+        self.save("Wish.Example.org, wish.example.org  req.example.org.")
+        self.assertEqual(self.devices.gate_hosts(), ["wish.example.org", "req.example.org"])
+        for bad in (["https://wish.example.org"], ["wish"], ["*.example.org"], ["a b.example.org"]):
+            with self.assertRaises(ValidationError):
+                self.save(bad)
+
+
 class GateTest(unittest.TestCase):
     """0.40.0 (owner): only set-up devices and signed-in browsers get through the proxy (Zoraxy Forward Auth)."""
 
@@ -974,7 +1003,11 @@ class GateTest(unittest.TestCase):
 
     def test_browser_gets_the_page_others_401(self):
         self.assertEqual(self.auth({"Accept": "text/html,application/xhtml+xml", "X-Forwarded-Method": "GET"}),
-                         (302, "/_pn/"))
+                         (302, "/_pn/?r=%2F"))
+        self.assertEqual(self.auth({"Accept": "text/html", "X-Forwarded-Uri": "/requests?x=1"}),
+                         (302, "/_pn/?r=%2Frequests%3Fx%3D1"))
+        for bad in ("//evil.example/x", "/\\evil", "https://evil.example/", "/_pn/x"):
+            self.assertEqual(self.auth({"Accept": "text/html", "X-Forwarded-Uri": bad}), (302, "/_pn/"), bad)
         self.assertEqual(self.auth({"Accept": "text/html", "X-Forwarded-Method": "POST"})[0], 401)
         self.assertEqual(self.auth({"Accept": "application/json"})[0], 401)
 

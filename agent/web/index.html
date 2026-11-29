@@ -672,12 +672,14 @@ h3 { font-size: 14px; margin: 16px 0 4px; }
     <label class="inline"><input type="checkbox" id="pk-gate"> {{pping.gate_on}}</label>
     <div class="cols">
       <div><label for="pk-gate-days">{{pping.gate_days}}</label><input type="text" id="pk-gate-days" inputmode="numeric" placeholder="30"></div>
+      <div><label for="pk-gate-hosts">{{pping.gate_hosts}}</label><input type="text" id="pk-gate-hosts" placeholder="wish.example.org" autocapitalize="none" spellcheck="false"></div>
     </div>
     <details class="help"><summary>{{pping.gate_setup}}</summary><p>{{pping.gate_setup_text}}</p>
       <dl><dt>Forward Auth Address</dt><dd><code id="pk-gate-addr"></code></dd>
         <dt>Ignored Paths</dt><dd><code>/_pn/</code></dd>
         <dt>Request Headers</dt><dd>{{pping.gate_leer}}</dd>
-        <dt>{{pping.gate_host}}</dt><dd>Authentication: <code>Forward Auth</code></dd></dl>
+        <dt>{{pping.gate_host}}</dt><dd>Authentication: <code>Forward Auth</code></dd>
+        <dt>{{pping.gate_more}}</dt><dd>{{pping.gate_more_text}}</dd></dl>
       <p>{{pping.gate_setup_order}}</p></details>
     <div class="actions"><button type="button" id="pk-gate-out">{{pping.gate_signout}}</button></div>
     <h3>{{pping.ablage}}</h3>
@@ -1669,6 +1671,7 @@ async function refreshPushPing() {
     $("pk-storage").value = s.storage || "webdav"; ppStorage();
     S.ppHome = s.home || [];
     $("pk-gate").checked = !!s.gate; $("pk-gate-days").value = s.gate_days || 30;
+    $("pk-gate-hosts").value = (s.gate_hosts || []).join(" ");
     $("pk-up").value = up.upload_url || ""; $("pk-php-url").value = up.php_url || ""; $("pk-user").value = up.upload_user || ""; $("pk-base").value = s.drop_base || "";
   }
   $("pk-pass-state").textContent = up.upload_pass_set ? tx("js.gespeichert") : "";
@@ -1722,7 +1725,8 @@ $("pk-save").addEventListener("click", (ev) => busy(ev.target, async () => {
               refresh_hours: $("pk-refresh").value.trim() || 0, php_url: $("pk-php-url").value.trim(),
               drop_base: $("pk-base").value.trim(), upload_url: $("pk-up").value.trim(), upload_user: $("pk-user").value.trim(),
               home: [...$("pk-home").querySelectorAll("input:checked")].map((x) => x.value),
-              gate: $("pk-gate").checked, gate_days: $("pk-gate-days").value.trim() || 30 };
+              gate: $("pk-gate").checked, gate_days: $("pk-gate-days").value.trim() || 30,
+              gate_hosts: $("pk-gate-hosts").value.trim().split(/[\s,]+/).filter(Boolean) };
   if ($("pk-pass").value) b.upload_pass = $("pk-pass").value;
   try { await api("POST", "/api/pushping", b); $("pk-pass").value = ""; msg("pk-msg", "ok", tx("js.gespeichert_3")); }
   catch (e) { msg("pk-msg", "err", esc(e.message)); }

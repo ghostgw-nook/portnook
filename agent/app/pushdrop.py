@@ -45,7 +45,11 @@ class Publisher:
         tgt = self.agent.redirect.target()
         if not tgt or not tgt.get("url"):
             return None
-        return {"url": tgt["url"], "cert": self.cert_fingerprint()}
+        out = {"url": tgt["url"], "cert": self.cert_fingerprint()}
+        hosts = self.devices.gate_hosts()
+        if hosts:  # a change of the list writes the files anew (part of the compared key)
+            out["gate_hosts"] = hosts
+        return out
 
     def cert_fingerprint(self):
         """``sha256/<base64>`` of the self-signed certificate (step P9), ``""`` until there is one."""
@@ -132,8 +136,10 @@ class Publisher:
 
     def seal(self, device, target, now):
         seq = self.devices.next_seq(device["id"])
-        plain = json.dumps({"v": 1, "seq": seq, "ts": int(now), "url": target["url"], "cert": target["cert"]},
-                           sort_keys=True, separators=(",", ":")).encode()
+        content = {"v": 1, "seq": seq, "ts": int(now), "url": target["url"], "cert": target["cert"]}
+        if target.get("gate_hosts"):
+            content["gate_hosts"] = target["gate_hosts"]
+        plain = json.dumps(content, sort_keys=True, separators=(",", ":")).encode()
         return pushcrypto.seal(plain, bytes.fromhex(device["pub"]), self.devices.sign_key)
 
     def resolve(self):

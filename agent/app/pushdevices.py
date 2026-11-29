@@ -89,7 +89,13 @@ class Devices:
                 "storage": st.get("storage") if st.get("storage") in STORAGES else "webdav",
                 "home": [h for h in st.get("home") or [] if isinstance(h, str)],
                 "gate": st.get("gate") is True,
-                "gate_days": int(st.get("gate_days") or pushgate.DAYS_DEFAULT)}
+                "gate_days": int(st.get("gate_days") or pushgate.DAYS_DEFAULT),
+                "gate_hosts": [h for h in st.get("gate_hosts") or [] if isinstance(h, str)]}
+
+    def gate_hosts(self):
+        """Further hosts behind the gate the apps send their header to (only while the gate is on)."""
+        s = self.settings()
+        return s["gate_hosts"] if s["enabled"] and s["gate"] else []
 
     def set_settings(self, body):
         values = {"enabled": body.get("enabled") is True}
@@ -150,6 +156,20 @@ class Devices:
         if not 1 <= days <= pushgate.DAYS_MAX:
             raise ValidationError("Browser-Anmeldung: 1 bis %d Tage." % pushgate.DAYS_MAX)
         values["gate_days"] = days
+        # 0.40.0 (owner): further sites behind the same gate (e.g. a request service); the apps get the names
+        # signed (registration answer, file) and send their gate header there too, never to any other host
+        hosts = body.get("gate_hosts") or []
+        if isinstance(hosts, str):
+            hosts = hosts.replace(",", " ").split()
+        if not isinstance(hosts, list) or len(hosts) > MAX_HOME:
+            raise ValidationError("Höchstens %d weitere Hosts hinter dem Türsteher." % MAX_HOME)
+        values["gate_hosts"] = []
+        for h in hosts:
+            h = str(h or "").strip().lower().rstrip(".")
+            if not re.fullmatch(r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}", h):
+                raise ValidationError("Host ungültig: %s" % h[:80])
+            if h not in values["gate_hosts"]:
+                values["gate_hosts"].append(h)
         if values["enabled"] and not values["media_url"]:
             raise ValidationError("Adresse des Mediaservers fehlt.")
         self.store.update("pushping", values)
@@ -262,7 +282,7 @@ class Devices:
             fmt = "%s/%s.bin"
         pub = self.sign_pub()
         answer = {"device_id": device["id"], "drop_url": fmt % (base, device["path"]) if base else "",
-                  "sign_pub": pub.hex() if pub else "", "seq": device["seq"]}
+                  "sign_pub": pub.hex() if pub else "", "seq": device["seq"], "gate_hosts": self.gate_hosts()}
         fcm = self.fcm_options() if self.fcm_options and device.get("platform") == "android" else None
         if fcm:
             answer["fcm"] = fcm
