@@ -234,6 +234,62 @@ class ApiTest(unittest.TestCase):
             pull("wrong")
         self.assertEqual(pull("wrong")[0], 429)
 
+    def test_control_token(self):
+        self.setup_password()
+        profs = [{"id": "p1", "name": "Eins", "provider": "proton", "ports": [], "conf": "x", "enabled": True},
+                 {"id": "p2", "name": "Zwei", "provider": "proton", "ports": [], "conf": "x", "enabled": True}]
+        self.store.update("proton", {"profiles": profs, "active": "p1"})
+
+        def ctl(method, path, tok, body=None):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            headers = {"Authorization": "Bearer " + tok}
+            data = None
+            if body is not None:
+                data = json.dumps(body).encode()
+                headers["Content-Type"] = "application/json"
+            conn.request(method, path, body=data, headers=headers)
+            resp = conn.getresponse()
+            out = json.loads(resp.read().decode() or "{}")
+            conn.close()
+            return resp.status, out
+
+        status, data, _ = self.req("POST", "/api/system/control-token", {})
+        token = data["token"]
+        self.assertEqual(ctl("GET", "/api/control/profiles", token)[0], 404)  # off by default: does not exist
+        self.assertFalse(self.req("GET", "/api/status")[1]["proton"]["failover"]["control_api"])
+        self.assertEqual(self.req("POST", "/api/system/control-api", {"enabled": "ja"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/system/control-api", {"enabled": True})[0], 200)
+        self.assertEqual(ctl("GET", "/api/control/profiles", "")[0], 401)
+        self.assertGreaterEqual(len(token), 40)
+        self.assertNotIn(token, json.dumps(self.store.get()))
+        fo = self.req("GET", "/api/status")[1]["proton"]["failover"]
+        self.assertTrue(fo["control_token"])
+        self.assertNotIn(token, json.dumps(fo))
+        status, data = ctl("GET", "/api/control/profiles", token)
+        self.assertEqual(status, 200)
+        self.assertEqual([(x["id"], x["enabled"], x["active"]) for x in data["profiles"]],
+                         [("p1", True, True), ("p2", True, False)])
+        self.assertNotIn("conf", json.dumps(data))
+        status, data = ctl("POST", "/api/control/profile", token, {"id": "p1", "enabled": False})
+        self.assertEqual(status, 200)
+        self.assertFalse(data["profiles"][0]["enabled"])
+        self.assertFalse(self.store.section("proton")["profiles"][0]["enabled"])
+        self.assertEqual(self.store.section("proton")["profiles"][0]["conf"], "x")  # nothing else changed
+        self.assertEqual(ctl("POST", "/api/control/profile", token, {"id": "p1", "enabled": "no"})[0], 400)
+        self.assertEqual(ctl("POST", "/api/control/profile", token, {"id": "p9", "enabled": True})[0], 400)
+        self.assertEqual(ctl("POST", "/api/control/activate", token, {"id": "p2"})[0], 409)  # VPN off
+        self.assertEqual(ctl("GET", "/api/control/activate", token)[0], 405)
+        self.assertEqual(ctl("GET", "/api/vpn/order", token)[0], 401)  # the token opens nothing else
+        self.assertNotIn(token, json.dumps(self.req("GET", "/api/logs")[1]))
+        self.req("POST", "/api/system/control-api", {"enabled": False})
+        self.assertEqual(ctl("GET", "/api/control/profiles", token)[0], 404)
+        self.req("POST", "/api/system/control-api", {"enabled": True})
+        self.req("POST", "/api/system/control-token", {"revoke": True})
+        self.assertEqual(ctl("GET", "/api/control/profiles", token)[0], 401)
+        for _ in range(4):
+            ctl("GET", "/api/control/profiles", "wrong")
+        self.assertEqual(ctl("GET", "/api/control/profiles", "wrong")[0], 429)
+
     def test_status_carries_light(self):
         self.setup_password()
         status, data, _ = self.req("GET", "/api/status")

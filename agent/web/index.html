@@ -601,6 +601,16 @@ h3 { font-size: 14px; margin: 16px 0 4px; }
     <div id="sp-msg"></div>
   </div>
   <div class="card">
+    <h2>{{vpn.steuerung_token}}</h2>
+    <details class="help"><summary>{{ui.hilfe}}</summary><p>{{vpn.steuerung_token_hint}} <code>GET /api/control/profiles</code>,
+      <code>POST /api/control/profile</code> <code>{"id": "p1", "enabled": false}</code>, <code>POST /api/control/activate</code> <code>{"id": "p2"}</code>,
+      <code>Authorization: Bearer &lt;Token&gt;</code>.</p></details>
+    <label class="inline"><input type="checkbox" id="vc-on"> {{vpn.steuerung_an}}</label>
+    <div class="actions"><button type="button" id="vc-new">{{cert.neuen_token_erzeugen}}</button>
+      <button type="button" id="vc-drop">{{cert.token_widerrufen}}</button><span class="muted small" id="vc-state"></span></div>
+    <div id="vc-msg"></div>
+  </div>
+  <div class="card">
     <h2>{{settings.anzeige}}</h2>
     <p class="hint">{{settings.gilt_fur_diesen_browser}}</p>
     <div class="cols">
@@ -2191,6 +2201,8 @@ function renderProfiles(p) {
     $("fo-rotate").value = f.rotate || "off"; $("fo-at").value = f.rotate_at || "04:00"; $("fo-hours").value = f.rotate_hours || 24;
     rotateFields();
   }
+  $("vc-on").checked = !!f.control_api;
+  $("vc-state").textContent = f.control_token ? tx("js.token_aktiv_seit") + date(f.control_token_created) : tx("js.kein_token");
   $("fo-next").textContent = f.next_rotate ? tx("js.nachste_rotation") + when(f.next_rotate) : "";
   $("vp-events").innerHTML = (f.events || []).length ? f.events.slice(0, 10).map((e) =>
     esc(when(e.time)) + ": " + esc(e.text)).join("<br>") : tx("js.span_class_muted_keine_span");
@@ -2285,6 +2297,24 @@ $("fo-save").addEventListener("click", (ev) => busy(ev.target, async () => {
       rotate: $("fo-rotate").value, rotate_at: $("fo-at").value.trim(), rotate_hours: Number($("fo-hours").value || 24) });
     msg("pc-msg", "ok", tx("js.failover_gespeichert"));
   } catch (e) { msg("pc-msg", "err", esc(e.message)); }
+}));
+$("vc-on").addEventListener("change", async (ev) => {
+  ev.target.disabled = true;
+  try { await api("POST", "/api/system/control-api", { enabled: ev.target.checked }); msg("vc-msg", "ok", tx("js.gespeichert_punkt")); }
+  catch (e) { msg("vc-msg", "err", esc(e.message)); }
+  ev.target.disabled = false; refresh();
+});
+$("vc-new").addEventListener("click", (ev) => busy(ev.target, async () => {
+  try {
+    const r = await api("POST", "/api/system/control-token", {});
+    msg("vc-msg", "ok", tx("js.neuer_token_wird_nur_jetzt") + esc(r.token) + "</pre>");
+  } catch (e) { msg("vc-msg", "err", esc(e.message)); }
+  refresh();
+}));
+$("vc-drop").addEventListener("click", (ev) => busy(ev.target, async () => {
+  try { await api("POST", "/api/system/control-token", { revoke: true }); msg("vc-msg", "ok", tx("js.token_widerrufen")); }
+  catch (e) { msg("vc-msg", "err", esc(e.message)); }
+  refresh();
 }));
 
 boot();

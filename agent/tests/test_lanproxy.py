@@ -71,6 +71,27 @@ class LanProxyTest(unittest.TestCase):
         payload = bytes(range(256)) * 4096  # 1 MiB
         self.assertEqual(roundtrip(port, payload), b"A:" + payload)
 
+    def test_dropped_port_cuts_running_connections(self):
+        backend = EchoServer()  # answers only after the client half-closes, so the connection stays open
+        self.addCleanup(backend.close)
+        p1, p2 = free_port(), free_port()
+        self.proxy.update(["127.0.0.1"], [p1, p2], ("127.0.0.1", backend.port))
+        c1 = socket.create_connection(("127.0.0.1", p1), timeout=5)
+        c2 = socket.create_connection(("127.0.0.1", p2), timeout=5)
+        self.addCleanup(c1.close)
+        self.addCleanup(c2.close)
+        c1.sendall(b"one")
+        c2.sendall(b"two")
+        deadline = time.time() + 5
+        while sum(self.proxy.open.values()) < 2 and time.time() < deadline:
+            time.sleep(0.02)
+        self.proxy.update(["127.0.0.1"], [p2], ("127.0.0.1", backend.port))  # p1's profile switched off
+        self.assertEqual(c1.recv(100), b"")  # cut, as when a tunnel goes down
+        c2.shutdown(socket.SHUT_WR)
+        self.assertEqual(c2.recv(100), b"A:two")  # the other port runs on
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", p1), timeout=2).close()
+
     def test_follows_port_and_backend(self):
         a, b = EchoServer(b"A:"), EchoServer(b"B:")
         self.addCleanup(a.close)

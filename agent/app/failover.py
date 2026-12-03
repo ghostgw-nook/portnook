@@ -21,7 +21,10 @@ rotation goes round robin to the next profile below the active one (wrapping aro
 The kill switch is unchanged: requests to the internet only leave through wg0, never through the home line.
 """
 
+import hashlib
+import hmac
 import re
+import secrets
 import threading
 import time
 
@@ -479,6 +482,43 @@ class Failover:
                      reserve=info.get(p["id"], (0, "", 0))[2])
                 for p in self.agent.profiles(st)]
 
+    # -- control token (0.40.0 preview, owner 2026-12-03) -------------------------------------------------
+    # A script switches profiles without the UI password (tests of the apps' address change): list, switch a
+    # profile on or off, activate one. Off by default (System -> test API); the token is stored as SHA-256 only,
+    # shown once, revocable.
+    def control_on(self):
+        return self.agent.store.section("proton").get("control_api") is True
+
+    def set_control(self, enabled):
+        if not isinstance(enabled, bool):
+            raise ValidationError("Feld 'enabled' fehlt (true oder false).")
+        self.agent.store.update("proton", {"control_api": enabled})
+        log("vpn control api %s", "on" if enabled else "off")
+        return {"ok": True, "control_api": enabled}
+
+    def new_control_token(self):
+        token = secrets.token_urlsafe(32)
+        self.agent.store.update("proton", {"control_token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+                                           "control_token_created": int(self.clock())})
+        log("vpn control token created")
+        return token
+
+    def drop_control_token(self):
+        self.agent.store.update("proton", {"control_token_sha256": "", "control_token_created": 0})
+        log("vpn control token revoked")
+
+    def check_control_token(self, token):
+        stored = self.agent.store.section("proton").get("control_token_sha256") or ""
+        if not stored or not token:
+            return False
+        return hmac.compare_digest(stored, hashlib.sha256(str(token).encode()).hexdigest())
+
+    def control_view(self):
+        """Profiles for the control API: id, name, on/off, active, reserve (no configs, no keys)."""
+        return {"vpn_on": bool(self.agent.store.section("proton").get("enabled")),
+                "profiles": [{k: x[k] for k in ("id", "name", "enabled", "active", "standby")}
+                             for x in self.listing()]}
+
     def status(self):
         out = self.settings()
         out.update({"fails_now": self.rt["fails"], "reason": self.rt["reason"], "healthy": self.rt["healthy"],
@@ -486,6 +526,9 @@ class Failover:
                     "events": list(self.rt["events"]), "next_rotate": self.next_rotate(out),
                     "verifying": bool(self.rt.get("verify")), "standby_tunnel": self.agent.standby.status(),
                     "standby_tunnels": [sb.status() for sb in self.agent.standbys if sb.state.get("profile")]})
+        pc = self.agent.store.section("proton")
+        out.update({"control_api": pc.get("control_api") is True, "control_token": bool(pc.get("control_token_sha256")),
+                    "control_token_created": int(pc.get("control_token_created") or 0)})
         return out
 
     def next_rotate(self, cfg, st=None):

@@ -69,6 +69,7 @@ class _Relay:
         self.errors = {}  # name of the listener -> last bind error
         self.recent = deque(maxlen=RECENT)  # 0.36.2: {"at", "via", "ip"} of the last relayed connections
         self.open = {}  # 0.37.0: name of the listener -> connections relayed right now
+        self._live = {}  # 0.40.0: name of the listener -> sockets of its relayed connections (cut on close)
 
     @staticmethod
     def _name(key):
@@ -122,6 +123,17 @@ class _Relay:
         except OSError:
             pass
         sock.close()
+        # 0.40.0 (owner 2026-12-03): a port that is gone is gone, like a tunnel that went down; relayed
+        # connections through it end too instead of running on (a switched-off profile, a rebuilt tunnel)
+        for s in list(self._live.get(self._name(key), ())):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def _listening(self, name):
+        with self._lock:
+            return any(self._name(k) == name for k in self._listeners)
 
     def _accept(self, lsock, name=""):
         while True:
@@ -138,7 +150,10 @@ class _Relay:
         upstream = None
         with self._lock:
             self.open[name] = self.open.get(name, 0) + 1
+            self._live.setdefault(name, set()).add(client)
         try:
+            if not self._listening(name):
+                return  # the listener closed in the meantime
             try:
                 self.recent.append({"at": int(time.time()), "via": name, "ip": client.getpeername()[0]})
             except OSError:
@@ -147,10 +162,14 @@ class _Relay:
             if not backend:
                 return
             upstream = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            with self._lock:
+                self._live.setdefault(name, set()).add(upstream)
             _bind_lan(upstream, self.upstream_device)
             upstream.settimeout(CONNECT_TIMEOUT)
             upstream.connect(backend)
             upstream.settimeout(None)
+            if not self._listening(name):
+                return  # closed while connecting
             if self.proxy_protocol:
                 upstream.sendall(proxy_v2_header(client.getpeername(), client.getsockname()))
             for s in (client, upstream):
@@ -168,6 +187,11 @@ class _Relay:
                     s.close()
             with self._lock:
                 self.open[name] = self.open.get(name, 1) - 1
+                live = self._live.get(name)
+                if live is not None:
+                    live.difference_update((client, upstream))
+                    if not live:
+                        self._live.pop(name, None)
             self._slots.release()
 
     def open_by_device(self):

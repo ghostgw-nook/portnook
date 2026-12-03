@@ -23,6 +23,7 @@ _EXAMPLE_RE = re.compile(r"/api/redirect/example/([a-z-]{1,32})")
 _LANG_RE = re.compile(r"[a-z]{2}(-[A-Z]{2})?\.json")
 _DOWNLOAD_RE = re.compile(r"/api/cert/download/([a-z.]{1,20})")
 _ACTION_RE = re.compile(r"/api/action/([a-z0-9-]{1,32})")
+_CONTROL = ("/api/control/profiles", "/api/control/profile", "/api/control/activate")
 
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -189,6 +190,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._static()
         if method == "GET" and _DOWNLOAD_RE.fullmatch(path) and self.headers.get("Authorization"):
             return self._pull(path)  # token-protected certificate download (scripts), no session
+        if path in _CONTROL:
+            return self._control(method, path)  # token-protected profile switching (scripts), no session
         if not path.startswith("/api/"):
             if method != "GET":
                 self.close_connection = True  # body not read
@@ -256,6 +259,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, self.agent.failover.activate(str(body.get("id") or ""), "Manuell"))
             if path == "/api/vpn/failover":
                 return self._send(200, self.agent.failover.set_settings(body))
+            if path == "/api/system/control-api":
+                return self._send(200, self.agent.failover.set_control(body.get("enabled")))
+            if path == "/api/system/control-token":
+                if body.get("revoke"):
+                    self.agent.failover.drop_control_token()
+                    return self._send(200, {"ok": True})
+                return self._send(200, {"ok": True, "token": self.agent.failover.new_control_token()})
             if path == "/api/lan-entry":
                 return self._send(200, self.agent.set_lan_entry(body))
             if path == "/api/proxy-protocol":
@@ -344,6 +354,49 @@ class Handler(http.server.BaseHTTPRequestHandler):
         name = _DOWNLOAD_RE.fullmatch(path).group(1)
         log("certificate pull (%s) by %s", name, ip)
         return self._download(name)
+
+    def _control(self, method, path):
+        """``Authorization: Bearer <control token>`` (rate limited per IP, owner 2026-12-03):
+        GET /api/control/profiles, POST /api/control/profile {id, enabled}, POST /api/control/activate {id}."""
+        if (method, path) not in (("GET", "/api/control/profiles"), ("POST", "/api/control/profile"),
+                                  ("POST", "/api/control/activate")):
+            self.close_connection = True  # body not read
+            raise HTTPError(405, "Methode nicht erlaubt.")
+        if not self.agent.failover.control_on():
+            self.close_connection = True
+            raise HTTPError(404, "Nicht gefunden.")  # switched off under System: as if it did not exist
+        ip = self.client_ip
+        if self.server.sessions.blocked(ip):
+            self.close_connection = True
+            raise HTTPError(429, "Zu viele Fehlversuche. Bitte 10 Minuten warten.")
+        auth_header = self.headers.get("Authorization") or ""
+        token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+        if not self.agent.failover.check_control_token(token):
+            self.server.sessions.fail(ip)
+            self.close_connection = True
+            log("vpn control refused for %s", ip)
+            raise HTTPError(401, "Token ungültig.")
+        self.server.sessions.reset(ip)
+        fo = self.agent.failover
+        if method == "GET":
+            return self._send(200, fo.control_view())
+        body = self._read_json()
+        pid = str(body.get("id") or "")
+        if path == "/api/control/profile":
+            if not isinstance(body.get("enabled"), bool):
+                raise HTTPError(400, "enabled muss true oder false sein.")
+            if not any(p["id"] == pid for p in fo.listing()):
+                raise ValidationError("Profil nicht gefunden.")
+            log("vpn control by %s: profile %s %s", ip, pid, "on" if body["enabled"] else "off")
+            res = fo.save_profile({"id": pid, "enabled": body["enabled"]})
+        else:
+            if not self.agent.store.section("proton").get("enabled"):
+                raise SetupError("VPN ist ausgeschaltet.")
+            log("vpn control by %s: activate %s", ip, pid)
+            res = fo.activate(pid, "Steuerung")
+        out = fo.control_view()
+        out["ok"] = bool(res.get("ok"))
+        return self._send(200, out)
 
     def _static(self):
         path = os.path.join(self.server.web_dir, "index.html")
