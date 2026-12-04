@@ -49,6 +49,23 @@ class Publisher:
         hosts = self.devices.gate_hosts()
         if hosts:  # a change of the list writes the files anew (part of the compared key)
             out["gate_hosts"] = hosts
+        routes = self.routes(tgt)
+        if routes:  # likewise: a tunnel switch changes them together with the url
+            out["routes"] = routes
+        return out
+
+    def routes(self, tgt):
+        """``{entry host: target URL}`` of every redirect rule for the active tunnel, the main entry included.
+
+        An app reaches a further service behind portnook (e.g. a request page next to the media server) on
+        its current address without following the entry's redirect, so it keeps working after a tunnel switch
+        just like the media server does. ``*.host`` entries keep the ``*`` on both sides (same label).
+        """
+        red = self.agent.redirect
+        out = {}
+        for entry, url in red.mappings(red.cfg(), tgt):
+            if entry and url and entry not in out:
+                out[entry] = url
         return out
 
     def cert_fingerprint(self):
@@ -139,6 +156,8 @@ class Publisher:
         content = {"v": 1, "seq": seq, "ts": int(now), "url": target["url"], "cert": target["cert"]}
         if target.get("gate_hosts"):
             content["gate_hosts"] = target["gate_hosts"]
+        if target.get("routes"):
+            content["routes"] = target["routes"]
         plain = json.dumps(content, sort_keys=True, separators=(",", ":")).encode()
         return pushcrypto.seal(plain, bytes.fromhex(device["pub"]), self.devices.sign_key)
 

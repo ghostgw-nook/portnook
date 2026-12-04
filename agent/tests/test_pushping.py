@@ -401,6 +401,14 @@ class FakeRedirect:
         return {"url": "https://jf.familie-muster.example.ch:%d" % self.agent.port, "port": self.agent.port,
                 "ip": self.agent.ip}
 
+    def cfg(self):
+        return self.agent.store.section("redirect")
+
+    def mappings(self, cfg, tgt):
+        rules = [(r["entry"], "https://%s.familie-muster.example.ch:%d" % (r["sub"], tgt["port"]))
+                 for r in cfg.get("rules") or []]
+        return ([(cfg["entry_host"], tgt["url"])] if cfg.get("entry_host") else []) + rules
+
 
 class FakeAgent:
     def __init__(self, store):
@@ -495,6 +503,20 @@ class PublisherTest(unittest.TestCase):
         self.pub.tick()
         self.assertEqual(self.opened()["gate_hosts"], ["wish.example.org"])
         self.assertEqual(self.devices.register(GOOD, {"device_pub": PUB})["gate_hosts"], ["wish.example.org"])
+
+    def test_routes_follow_the_tunnel(self):
+        self.pub.tick()
+        self.assertNotIn("routes", self.opened())  # no redirect rules: nothing extra in the file
+        self.store.update("redirect", {"entry_host": "tv.eingang-muster.example.ch",
+                                       "rules": [{"entry": "wish.eingang-muster.example.ch", "sub": "wish"}]})
+        self.pub.tick()
+        self.assertEqual(self.opened()["routes"], {
+            "tv.eingang-muster.example.ch": "https://jf.familie-muster.example.ch:51234",
+            "wish.eingang-muster.example.ch": "https://wish.familie-muster.example.ch:51234"})
+        self.agent.port = 40000
+        self.pub.tick()
+        self.assertEqual(self.opened()["routes"]["wish.eingang-muster.example.ch"],
+                         "https://wish.familie-muster.example.ch:40000")
 
     def test_drop_url_falls_back_to_upload_url(self):
         self.assertEqual(self.dev["drop_url"], "https://dav.example.ch/pn/%s.bin"
@@ -671,6 +693,12 @@ class FakeSshRedirect:
 
     def ssh_public(self):
         return "ssh-ed25519 AAAA portnook"
+
+    def cfg(self):
+        return {}
+
+    def mappings(self, cfg, tgt):
+        return []
 
     def target(self):
         return {"url": "https://jf.familie-muster.example.ch:51234", "host": "jf.familie-muster.example.ch",
